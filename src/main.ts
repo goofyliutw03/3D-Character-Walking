@@ -74,6 +74,28 @@ app.innerHTML = `
         <button id="retry-character" type="button" hidden>Retry character</button>
       </div>
     </section>
+    <section class="dressing-controls" aria-label="化妝室控制" hidden>
+      <label>角色 <select id="dressing-character">
+        <option value="elf">女精靈</option><option value="stick-figure">火柴人</option>
+      </select></label>
+      <label>裝備 <select id="dressing-outfit">
+        <option value="moss-patrol">苔綠林巡</option><option value="moon-court">墨青月庭</option>
+      </select></label>
+      <label>動作 <select id="dressing-motion">
+        <option value="Walk">行走</option><option value="Run">跑步</option><option value="Jump">跳躍</option>
+        <option value="Combat Roll">戰鬥翻滾</option><option value="Breaststroke">蛙式</option>
+        <option value="Freestyle">自由式</option><option value="Butterfly">蝶式</option>
+        <option value="Archery Tableau">射箭表演</option><option value="Backflip">後空翻</option>
+      </select></label>
+      <button id="dressing-play" type="button">播放</button>
+      <button id="dressing-stop" type="button">停止</button>
+      <button id="dressing-retry" type="button" hidden>重試載入</button>
+      <p id="dressing-status" role="status"></p>
+      <fieldset id="dressing-slots" hidden>
+        <legend>配件</legend>
+        <div id="dressing-accessories"></div>
+      </fieldset>
+    </section>
     <section class="movement-controls" aria-label="Movement controls">
       <div class="direction-pad" role="group" aria-label="Movement directions">
         <button data-direction="forward" aria-label="Move forward">↑</button>
@@ -82,14 +104,14 @@ app.innerHTML = `
         <button data-direction="right" aria-label="Move right">→</button>
       </div>
       <div class="action-controls" role="group" aria-label="Character actions">
-        <button id="run" aria-pressed="false">Run</button><button id="jump">Jump</button><span id="flight-touch" hidden><button id="flight-up" aria-label="Ascend">↑ Ascend</button><button id="flight-down" aria-label="Descend">↓ Descend</button></span><button id="stop">Stop</button>
+        <button id="run" aria-pressed="false">Run</button><button id="jump">Jump</button><span id="flight-touch" hidden><button id="flight-up" aria-label="Ascend">↑ Ascend</button><button id="flight-down" aria-label="Descend">↓ Descend</button></span><button id="space-brake" type="button" hidden>Brake</button><button id="stop">Stop</button>
         <button id="fire-particle" type="button">Fire particle</button><button id="reset-target" type="button">Reset target</button>
         <button id="mobile-auto-run" class="mobile-camera-action" type="button" aria-pressed="false">自動奔跑</button>
         <button id="mobile-reverse" class="mobile-camera-action" type="button">反向</button>
         <button id="mobile-look-reset" class="mobile-camera-action" type="button">鏡頭歸位</button>
       </div>
       <div class="movement-copy">
-        <p id="navigation-status" role="status" aria-live="polite" aria-atomic="true">Tap the ground to run there.</p>
+        <p id="space-status" class="hint" hidden></p><p id="space-warning" class="hint" role="status" hidden></p><p id="navigation-status" role="status" aria-live="polite" aria-atomic="true">Tap the ground to run there.</p>
         <p class="movement-help">Hold arrows to move · Stop cancels · Drag to orbit / pinch to zoom</p>
         <p id="particle-status" role="status" aria-live="polite" aria-atomic="true">Ready · Active 0 · Hits 0 · Expired 0</p>
       </div>
@@ -164,31 +186,41 @@ const updateCharacterStatus = (state: CharacterStatus): void => {
   const swim = viewer?.getSwimStatus();
   const swimming = swim?.swimming === true;
   if (swim) {
+    const bounded = viewer!.environmentId === 'pool' || viewer!.environmentId === 'waterway';
     const label = swim.climbing ? 'Climbing onto the platform' : swimming ? (swim.atWaterline ? 'At the surface' : 'Swimming · underwater')
       : swim.bottom ? 'On the pool floor' : 'On the platform';
     const appearance = viewer!.getSwimAppearance();
-    const message = viewer!.environmentId === 'pool' ? (swimming ? 'Bounded pool · Swimming · Jump animation fallback' : 'Bounded pool · On deck') : swimming ? label + ' · ' + (!swim.rigged ? 'Procedural preview'
+    const message = bounded ? (viewer!.environmentId === 'waterway' ? (swimming ? 'Swimming' : 'On dry ground') : (swimming ? 'Bounded pool · Swimming · Jump animation fallback' : 'Bounded pool · On deck')) : swimming ? label + ' · ' + (!swim.rigged ? 'Procedural preview'
       : state.motion.speed < 1e-6 ? '立游' : swimPoseLabels[appearance.pose]) : label;
     const status = document.querySelector('#swim-status')!;
     if (status.textContent !== message) status.textContent = message;
     document.querySelector<HTMLButtonElement>('#swim-exit')!.disabled = !swim.canClimb;
-    const hint = !swim.canClimb && swimming ? (viewer!.environmentId === 'pool' ? 'Surface beside the marked deck edge to climb.' : 'Surface beside the edge of the gold platform to climb.') : '';
+    const hint = !swim.canClimb && swimming ? (bounded ? 'Surface beside the marked deck edge to climb.' : 'Surface beside the edge of the gold platform to climb.') : '';
     const climbHint = document.querySelector('#swim-climb-hint')!;
     if (climbHint.textContent !== hint) climbHint.textContent = hint;
   }
   const key = `${state.variant}/${state.action}/${state.running}/${state.following}/${state.cameraView}/${state.navigation}/${state.obstructionMode}/${state.groundPenetration}/${state.autoRun}/${state.autoRunPaused}/${state.flight?.mode}/${state.flight?.warning}/${state.flight ? state.motion.speed.toFixed(1) : ""}/${state.flight?.droppedTime.toFixed(2)}`;
-  const sceneKey = key + '/' + (swim ? swimming || swim.bottom : '');
+  const sceneKey = key + '/' + (swim ? swimming || swim.bottom : '') + (state.space ? '/' + state.space.warning + '/' + state.motion.speed.toFixed(1) : '');
   if (sceneKey === previousCharacterStatus) return;
   previousCharacterStatus = sceneKey;
   const names = { man: 'Man', woman: 'Woman', child: 'Child' };
   const actions = { idle: 'Idle', walk: 'Walk', run: 'Run', jump: 'Jump' };
-  const verticalMovement = swimming || swim?.bottom === true || state.flight?.mode === 'flight';
+  const verticalMovement = !!state.space || swimming || swim?.bottom === true || state.flight?.mode === 'flight';
   document.querySelector<HTMLElement>('#flight-touch')!.hidden = !verticalMovement;
   document.querySelector<HTMLButtonElement>('#jump')!.disabled = verticalMovement;
   document.querySelector('#run')!.textContent = verticalMovement ? 'Boost' : 'Run';
   for (const id of ['mobile-auto-run','auto-run','auto-run-resume','touch-auto-run']) {
     const button = document.getElementById(id) as HTMLButtonElement | null;
-      if (button) button.disabled = swim?.climbing === true;
+      if (button) button.disabled = !!state.space || swim?.climbing === true;
+  }
+  document.querySelector<HTMLButtonElement>('#space-brake')!.hidden = !state.space;
+  const spaceStatus = document.querySelector<HTMLElement>('#space-status')!;
+  const spaceWarning = document.querySelector<HTMLElement>('#space-warning')!;
+  spaceStatus.hidden = spaceWarning.hidden = !state.space;
+  if (state.space) {
+    spaceStatus.textContent = state.motion.speed.toFixed(1) + ' m/s';
+    const warning = state.space.warning ? 'Approaching ' + state.space.warning.replaceAll('-', ' ') : '';
+    if (spaceWarning.textContent !== warning) spaceWarning.textContent = warning;
   }
   if (state.flight) {
     document.querySelector('#flight-status')!.textContent = `${state.flight.mode === 'flight' ? 'Flying · Jump animation fallback' : 'Landed · ground movement'} · ${state.motion.speed.toFixed(1)}m/s${state.flight.warning ? ' · Boundary warning: ' + state.flight.warning : ''} · discarded ${state.flight.droppedTime.toFixed(2)}s`;
@@ -202,7 +234,7 @@ const updateCharacterStatus = (state: CharacterStatus): void => {
     arrived: 'Destination reached.', blocked: 'Cannot reach that spot. Tap clear ground.',
   };
   const navigationStatus = document.querySelector('#navigation-status')!;
-  const navigationMessage = viewer?.environmentId === 'pool' ? 'Use the deck to enter; climb out at the marked edge.' : swim ? 'Use the gold platform to enter and leave the pool.'
+  const navigationMessage = state.space ? 'Release thrust to coast. Hold Brake to slow down.' : viewer?.environmentId === 'pool' ? 'Use the deck to enter; climb out at the marked edge.' : viewer?.environmentId === 'waterway' ? (swimming ? 'Swim to the marked bank to exit.' : navigationMessages[state.navigation]) : swim ? 'Use the gold platform to enter and leave the pool.'
     : state.flight ? 'Flight area: E / Space ↑ · Q ↓ · Shift boost · explicit Land within 2m. Ground navigation and auto run unavailable.' : navigationMessages[state.navigation];
   if (navigationStatus.textContent !== navigationMessage) navigationStatus.textContent = navigationMessage;
   document.querySelector<HTMLInputElement>('#follow')!.checked = state.following;
@@ -219,7 +251,9 @@ const updateCharacterStatus = (state: CharacterStatus): void => {
     : state.following ? 'Following your character. Turn off to pause this view.' : 'Tracking paused. Drag to orbit, scroll to zoom.';
   const staticView = ['overview', 'street', 'overhead'].includes(state.cameraView);
   const touch = window.matchMedia('(pointer: coarse)').matches;
-  document.querySelector('#interaction-guide')!.innerHTML = verticalMovement
+  document.querySelector('#interaction-guide')!.innerHTML = state.space
+    ? '<span><b>WASD / arrows</b> thrust</span><span><b>E / Q</b> ascend / descend</span><span><b>Shift</b> boost</span><span><b>B</b> brake</span>'
+    : verticalMovement
     ? '<span><b>E / Space ↑ · Q ↓</b> ascend / descend</span><span><b>Shift</b> boost</span><span><b>Stop</b> brake</span>'
     : touch
     ? state.firstPerson
@@ -267,24 +301,123 @@ try {
     () => viewer?.scanEnvironment(), { signal: uiEvents.signal });
   const syncEnvironmentLights = bindEnvironmentLights(document.querySelector<HTMLElement>('#environment-lights')!, viewer, uiEvents.signal);
   const syncHeadlamp = bindHeadlampControls(document.querySelector<HTMLFieldSetElement>('#headlamp-controls')!, viewer, uiEvents.signal);
+  const dressingControls = document.querySelector<HTMLElement>('.dressing-controls')!;
+  const dressingCharacter = document.querySelector<HTMLSelectElement>('#dressing-character')!;
+  const dressingOutfit = document.querySelector<HTMLSelectElement>('#dressing-outfit')!;
+  const dressingSlots = document.querySelector<HTMLFieldSetElement>('#dressing-slots')!;
+  const dressingAccessories = document.querySelector<HTMLElement>('#dressing-accessories')!;
+  const accessoryLabels = {
+    head: ['頭件', '林巡輕盔', '月庭銀額冠', '工坊頭盔'],
+    torso: ['上身', '林巡短衣', '月庭短衣', '工坊胸背甲'],
+    panels: ['衣片', '林巡開衩衣片', '月庭開衩衣片', ''],
+    trousers: ['長褲', '林巡長褲', '月庭長褲', ''],
+    boots: ['靴子', '林巡短筒靴', '月庭高筒靴', ''],
+    wrists: ['腕部', '林巡護腕', '月庭護腕', '工坊護腕'],
+    props: ['背具', '林巡背具', '月庭背具', ''],
+    shins: ['護脛', '', '', '工坊護脛'],
+  };
+  const accessoryVariantIndex = { 'moss-patrol': 1, 'moon-court': 2, 'workshop-gear': 3 } as const;
+  let accessoryCharacter = '';
+  const outfitLabels = { 'moss-patrol': '苔綠林巡', 'moon-court': '墨青月庭', 'workshop-gear': '琥珀工坊' };
+  const dressingMotion = document.querySelector<HTMLSelectElement>('#dressing-motion')!;
+  const dressingPlay = document.querySelector<HTMLButtonElement>('#dressing-play')!;
+  const dressingStop = document.querySelector<HTMLButtonElement>('#dressing-stop')!;
+  const dressingRetry = document.querySelector<HTMLButtonElement>('#dressing-retry')!;
+  const dressingStatus = document.querySelector<HTMLElement>('#dressing-status')!;
+  const syncDressingRoom = (): void => {
+    const room = viewer!.dressingRoom;
+    dressingControls.hidden = !room;
+    if (!room) return;
+    room.onChange = syncDressingRoom;
+    dressingCharacter.value = room.character;
+    if (accessoryCharacter !== room.character) {
+      accessoryCharacter = room.character;
+      const custom = new Option('自訂搭配', 'custom');
+      custom.disabled = true;
+      dressingOutfit.replaceChildren(...room.outfits.map(outfit => new Option(outfitLabels[outfit], outfit)), custom);
+      dressingAccessories.replaceChildren(...room.slots.map(slot => {
+        const label = document.createElement('label');
+        label.textContent = accessoryLabels[slot][0]!;
+        const select = document.createElement('select');
+        select.dataset.slot = slot;
+        select.append(new Option('不裝備', ''),
+          ...room.outfits.map(variant => new Option(accessoryLabels[slot][accessoryVariantIndex[variant]]!, variant)));
+        label.append(select);
+        return label;
+      }));
+    }
+    dressingOutfit.value = room.preset;
+    dressingSlots.hidden = false;
+    dressingSlots.disabled = room.phase !== 'ready';
+    for (const select of dressingAccessories.querySelectorAll('select')) {
+      const slot = room.slots.find(value => value === select.dataset.slot);
+      if (slot) select.value = room.slotSelection(slot) ?? '';
+    }
+    dressingPlay.disabled = room.phase !== 'ready';
+    dressingStop.disabled = !room.motion;
+    dressingRetry.hidden = room.phase !== 'error';
+    const statusText = room.phase === 'loading' ? '正在載入裝備…'
+      : room.phase === 'error' ? '裝備載入失敗，可重試。'
+      : room.motion ? '播放中 · ' + Array.from(dressingMotion.options).find(option => option.value === room.motion)?.text : '待機';
+    if (dressingStatus.textContent !== statusText) dressingStatus.textContent = statusText;
+  };
+  dressingCharacter.addEventListener('change', () => {
+    const character = dressingCharacter.value;
+    if (character === 'elf' || character === 'stick-figure') void viewer!.dressingRoom?.selectCharacter(character);
+  }, { signal: uiEvents.signal });
+  dressingSlots.addEventListener('change', event => {
+    const room = viewer!.dressingRoom;
+    const select = event.target;
+    if (!room || !(select instanceof HTMLSelectElement)) return;
+    const slot = room.slots.find(value => value === select.dataset.slot);
+    const variant = room.outfits.find(value => value === select.value);
+    if (slot && (variant || !select.value)) room.setAccessory(slot, variant ?? null);
+  }, { signal: uiEvents.signal });
+  dressingOutfit.addEventListener('change', () => {
+    const room = viewer!.dressingRoom;
+    const outfit = room?.outfits.find(value => value === dressingOutfit.value);
+    if (outfit) void room?.select(outfit);
+  }, { signal: uiEvents.signal });
+  dressingPlay.addEventListener('click', () => {
+    const room = viewer!.dressingRoom;
+    const motion = room?.motions.find(value => value === dressingMotion.value);
+    if (motion) room?.play(motion);
+  }, { signal: uiEvents.signal });
+  dressingStop.addEventListener('click', () => viewer!.dressingRoom?.stop(), { signal: uiEvents.signal });
+  dressingRetry.addEventListener('click', () => {
+    const room = viewer!.dressingRoom;
+    if (room) void room.select(room.outfit);
+  }, { signal: uiEvents.signal });
   let environmentRequest = 0;
   let environmentOperation = Promise.resolve();
   const syncEnvironment = (ready: boolean): void => {
     const active = viewer!.environmentId;
     const city = viewer!.cityFeatures;
-    const swim = active === 'swim' || active === 'pool';
+    const space = active === 'space';
+    for (const id of ['position-snap', 'walk-speed']) document.querySelector<HTMLInputElement>(`#${id}`)!.disabled = space;
+    for (const selector of ['label[for="position-snap"]', 'label[for="walk-speed"]', '#walk-speed', '#walk-speed-value', '#position-help']) {
+      document.querySelector<HTMLElement>(selector)!.hidden = space;
+    }
+    document.querySelector<HTMLElement>('#space-position-help')!.hidden = !space;
+    const waterway = active === 'waterway';
+    const swim = active === 'swim' || active === 'pool' || waterway;
     const pool = active === 'pool';
+    const gate = document.querySelector<HTMLButtonElement>('#waterway-gate')!;
+    gate.hidden = !waterway;
+    gate.textContent = viewer!.waterwayGateClosed ? 'Open sluice gate' : 'Close sluice gate';
     environment.value = active;
     viewport.dataset.environment = active;
-    environmentStatus.textContent = ready ? (pool ? 'Bounded Pool ready.' : swim ? 'Tidal Pool ready.' : active === 'room' ? '莊園豪宅已就緒。' : city ? 'City street ready.' : active === 'flight' ? 'Flight ready.' : active === 'terrain' ? 'Terrain ready.' : 'Cave ready.') : 'Could not switch. Current environment kept.';
+    const dressing = active === 'dressing-room';
+    syncDressingRoom();
+    environmentStatus.textContent = ready ? (dressing ? '化妝室已就緒。' : space ? 'Bounded space ready.' : waterway ? 'Underground waterway ready.' : pool ? 'Bounded Pool ready.' : swim ? 'Tidal Pool ready.' : active === 'room' ? '莊園豪宅已就緒。' : city ? 'City street ready.' : active === 'flight' ? 'Flight ready.' : active === 'terrain' ? 'Terrain ready.' : 'Cave ready.') : 'Could not switch. Current environment kept.';
     document.querySelector<HTMLElement>('#swim-controls')!.hidden = !swim;
     document.querySelector<HTMLElement>('#swim-controls')!.inert = !swim;
     document.querySelector('#swim-result')!.textContent = '';
     const appearance = viewer!.getSwimAppearance();
     document.querySelector<HTMLSelectElement>('#swim-pose')!.value = appearance.pose;
     document.querySelector<HTMLSelectElement>('#swim-outfit')!.value = appearance.outfit;
-    document.querySelector<HTMLSelectElement>('#swim-pose')!.disabled = pool;
-    document.querySelector<HTMLSelectElement>('#swim-outfit')!.disabled = pool;
+    document.querySelector<HTMLSelectElement>('#swim-pose')!.disabled = pool || waterway;
+    document.querySelector<HTMLSelectElement>('#swim-outfit')!.disabled = pool || waterway;
     document.querySelector<HTMLElement>('#flight-controls')!.hidden = active !== 'flight';
     document.querySelector<HTMLElement>('#flight-controls')!.inert = active !== 'flight';
     document.querySelector('#flight-result')!.textContent = '';
@@ -297,7 +430,7 @@ try {
     }
     for (const id of ['city-buildings', 'traffic-simulation', 'water-feature', 'character-tour']) {
       const group = document.querySelector<HTMLElement>(`#function-${id}`)!;
-      const visible = city || swim && id === 'water-feature';
+      const visible = city || (swim && !waterway && id === 'water-feature');
       group.hidden = !visible;
       group.inert = !visible;
     }
@@ -311,10 +444,10 @@ try {
     document.querySelector('#water-feature-hint')!.textContent = swim ? 'Water quality also controls plants and bubbles.' : 'A small cascade at the far end of the street. Walk around the stone basin.';
     document.querySelector<HTMLElement>('label[for="water-lens"]')!.hidden = swim;
     document.querySelector<HTMLElement>('#water-lens-hint')!.hidden = swim;
-    document.querySelector('.project-name')!.innerHTML = pool ? 'Bounded pool <span>/</span> Validation area' : swim ? 'Tidal Pool <span>/</span> Validation area' : active === 'room' ? '莊園豪宅 <span>/</span> Manor estate' : city ? 'City street <span>/</span> Untitled scene' : active === 'flight' ? 'Bounded flight <span>/</span> Validation area' : active === 'terrain' ? 'Natural terrain <span>/</span> Validation area' : 'Underground <span>/</span> Validation area';
-    document.querySelector('.scene-title .eyebrow')!.textContent = swim ? 'THE POOL' : active === 'room' ? 'THE ESTATE' : city ? 'THE NEIGHBORHOOD' : active === 'flight' ? 'THE AIRSPACE' : active === 'terrain' ? 'THE HILLS' : 'UNDERGROUND';
-    document.querySelector('.scene-title h2')!.textContent = pool ? 'Bounded pool' : swim ? 'Tidal Pool' : active === 'room' ? '莊園豪宅' : city ? 'Maple Avenue' : active === 'flight' ? 'Sky Range' : active === 'terrain' ? 'Wind Meadow' : 'Rock Chamber';
-    document.querySelector('.scene-title p')!.textContent = pool ? 'Enter from the deck. Climb out at the marked edge.' : swim ? 'Walk off the gold platform to swim.' : active === 'room' ? '從前庭進入莊園，沿樓梯探索地下室、四層樓和屋頂陽台，或穿過後門前往花園。' : city ? 'A quiet street. An open canvas.' : active === 'flight' ? 'Finite airspace. Clear landings. Procedural clouds.' : active === 'terrain' ? 'Rolling ground. Shared heights. Moving grass.' : 'A walkable chamber with solid walls.';
+    document.querySelector('.project-name')!.innerHTML = dressing ? '化妝室' : space ? 'Bounded space' : waterway ? 'Underground waterway' : pool ? 'Bounded pool <span>/</span> Validation area' : swim ? 'Tidal Pool <span>/</span> Validation area' : active === 'room' ? '莊園豪宅 <span>/</span> Manor estate' : city ? 'City street <span>/</span> Untitled scene' : active === 'flight' ? 'Bounded flight <span>/</span> Validation area' : active === 'terrain' ? 'Natural terrain <span>/</span> Validation area' : 'Underground <span>/</span> Validation area';
+    document.querySelector('.scene-title .eyebrow')!.textContent = dressing ? '' : space ? 'ORBITAL RELAY' : waterway ? 'UNDERGROUND' : swim ? 'THE POOL' : active === 'room' ? 'THE ESTATE' : city ? 'THE NEIGHBORHOOD' : active === 'flight' ? 'THE AIRSPACE' : active === 'terrain' ? 'THE HILLS' : 'UNDERGROUND';
+    document.querySelector('.scene-title h2')!.textContent = dressing ? '化妝室' : space ? 'Orbital Relay' : waterway ? 'Underground waterway' : pool ? 'Bounded pool' : swim ? 'Tidal Pool' : active === 'room' ? '莊園豪宅' : city ? 'Maple Avenue' : active === 'flight' ? 'Sky Range' : active === 'terrain' ? 'Wind Meadow' : 'Rock Chamber';
+    document.querySelector('.scene-title p')!.textContent = dressing ? '切換裝備並試播角色動作。' : space ? 'Fly through the marked volume and around relay modules.' : waterway ? 'Enter and leave at the marked bank. Tap dry ground to navigate.' : pool ? 'Enter from the deck. Climb out at the marked edge.' : swim ? 'Walk off the gold platform to swim.' : active === 'room' ? '從前庭進入莊園，沿樓梯探索地下室、四層樓和屋頂陽台，或穿過後門前往花園。' : city ? 'A quiet street. An open canvas.' : active === 'flight' ? 'Finite airspace. Clear landings. Procedural clouds.' : active === 'terrain' ? 'Rolling ground. Shared heights. Moving grass.' : 'A walkable chamber with solid walls.';
   };
   const changeEnvironment = async (): Promise<void> => {
     const id = isEnvironmentId(environment.value) ? environment.value : 'city';
@@ -487,6 +620,7 @@ try {
   document.querySelector('#jump')!.addEventListener('click', () => viewer?.jump(), { signal: uiEvents.signal });
   viewer.bindDirection(document.querySelector<HTMLButtonElement>('#flight-up')!, 'up');
   viewer.bindDirection(document.querySelector<HTMLButtonElement>('#flight-down')!, 'down');
+  viewer.bindSpaceBrake(document.querySelector<HTMLButtonElement>('#space-brake')!);
   const swimPose = document.querySelector<HTMLSelectElement>('#swim-pose')!;
   const swimOutfit = document.querySelector<HTMLSelectElement>('#swim-outfit')!;
   const chooseSwimAppearance = (): void => {
@@ -495,6 +629,12 @@ try {
   };
   swimPose.addEventListener('change', chooseSwimAppearance, { signal: uiEvents.signal });
   swimOutfit.addEventListener('change', chooseSwimAppearance, { signal: uiEvents.signal });
+  document.querySelector<HTMLButtonElement>('#waterway-gate')!.addEventListener('click', event => {
+    if (!viewer) return;
+    const changed = viewer.toggleWaterwayGate();
+    (event.currentTarget as HTMLButtonElement).textContent = viewer.waterwayGateClosed ? 'Open sluice gate' : 'Close sluice gate';
+    document.querySelector('#swim-result')!.textContent = changed ? (viewer.waterwayGateClosed ? 'Gate closed.' : 'Gate open.') : 'Gate blocked. Clear the doorway first.';
+  }, { signal: uiEvents.signal });
   document.querySelector('#swim-exit')!.addEventListener('click', () => {
     document.querySelector('#swim-result')!.textContent = viewer?.leaveWater()
       ? '' : 'Surface beside the platform edge, then try again.';

@@ -15,7 +15,8 @@ ${(['x','y','z'] as const).map(axis=>`<label for="position-${axis}">${axis.toUpp
 <label class="toggle-row" for="position-snap"><span>Snap Y to ground</span><input id="position-snap" type="checkbox" checked></label>
 <div class="object-filter-actions"><button id="position-read" type="button">Read current XYZ</button><button id="position-apply" type="button">Apply XYZ</button></div>
 <p id="position-result" class="hint" role="status" aria-live="polite">Position drafts apply only when you choose Apply XYZ.</p>
-<p id="position-help" class="hint">Meters, Y up. Snap uses the destination ground. Turn off Snap to place up to 10 m above ground and fall naturally. Obstacles and out-of-bounds coordinates are rejected. Editing stops movement. Shift / Run stays 4 m/s; tour and tap speed keep their own settings.</p>`;
+<p id="position-help" class="hint">Meters, Y up. Snap uses the destination ground. Turn off Snap to place up to 10 m above ground and fall naturally. Obstacles and out-of-bounds coordinates are rejected. Editing stops movement. Shift / Run stays 4 m/s; tour and tap speed keep their own settings.</p>
+<p id="space-position-help" class="hint" hidden>Meters, Y up. Apply XYZ places the character at a clear position in the flight volume and clears velocity.</p>`;
 
 export function showEditorState(root: ParentNode, motion: Pick<MotionSnapshot,'x'|'y'|'z'|'speed'>, speed: number, buildings: CityAssetState): void {
   const text = `X ${motion.x.toFixed(2)} · Y ${motion.y.toFixed(2)} · Z ${motion.z.toFixed(2)} · ${motion.speed.toFixed(2)} m/s`;
@@ -43,7 +44,7 @@ export function bindCharacterEditor(root: ParentNode, api: EditorAPI, signal: Ab
     result.textContent = 'Current XYZ copied. Edit, then Apply XYZ.';
   }, {signal});
   root.querySelector('#position-apply')!.addEventListener('click', () => {
-    const accepted = api.applyPosition({x:field('x').valueAsNumber,y:field('y').valueAsNumber,z:field('z').valueAsNumber},snap.checked);
+    const accepted = api.applyPosition({x:field('x').valueAsNumber,y:field('y').valueAsNumber,z:field('z').valueAsNumber},!snap.disabled && snap.checked);
     result.textContent = accepted ? 'Position applied. Movement and navigation stopped.'
       : 'Position rejected. Use finite XYZ with full character clearance inside the active movement area.';
   }, {signal});

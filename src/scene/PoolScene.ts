@@ -2,16 +2,19 @@ import {
   BoxGeometry, Color, DirectionalLight, DoubleSide, Fog, Group, HemisphereLight,
   Mesh, MeshStandardMaterial, PlaneGeometry, Scene, ShaderMaterial,
 } from 'three';
-import { PoolWorldQuery, pool, poolGeometry } from '../world/PoolWorldQuery.ts';
+import { PoolWorldQuery, poolGeometry } from '../world/PoolWorldQuery.ts';
+import { WaterwayWorldQuery, waterwayBounds, waterwayGate, waterwaySolids } from '../world/WaterwayWorldQuery.ts';
+import { declareGroundBox } from '../navigation/GroundPicker.ts';
+import type { SolidBox } from '../world/CapsuleBox.ts';
 import type { Environment } from './SceneSwitch.ts';
 import { sceneControlPolicy } from './SceneControlPolicy.ts';
 import { solarPosition, validSolar, type SolarSettings } from './SolarPosition.ts';
 import type { TimeOfDay } from './CityScene.ts';
 
-export function createPool(): Environment {
+export function createPool(waterway = false): Environment {
   const scene = new Scene();
   const environment = new Group();
-  environment.name = 'Bounded pool';
+  environment.name = waterway ? 'Underground waterway' : 'Bounded pool';
   scene.add(environment);
   const sky = new Color('#b6dcea');
   const underwater = new Color('#267f91');
@@ -22,22 +25,33 @@ export function createPool(): Environment {
   const sun = new DirectionalLight('#fff0cb', 2.4);
   scene.add(hemisphere, sun);
 
-  const query = new PoolWorldQuery();
+  const query = waterway ? new WaterwayWorldQuery() : new PoolWorldQuery();
+  const pool = query.dimensions;
+  const geometry = waterway ? { bounds: waterwayBounds, solids: waterwaySolids } : poolGeometry;
   const deck = new MeshStandardMaterial({ color: '#cfccb9', roughness: .85 });
   const floor = new MeshStandardMaterial({ color: '#52a0ab', roughness: .73 });
-  const solids = poolGeometry.solids.map(box => {
+  const makeSolid = (box: SolidBox, material: MeshStandardMaterial) => {
     const geometry = new BoxGeometry(box.maxX - box.minX, box.maxY - box.minY, box.maxZ - box.minZ);
-    const mesh = new Mesh(geometry, box.id === 'pool-floor' ? floor : deck);
+    const mesh = new Mesh(geometry, material);
     mesh.name = box.id;
     mesh.position.set((box.minX + box.maxX) / 2, (box.minY + box.maxY) / 2, (box.minZ + box.maxZ) / 2);
     environment.add(mesh);
     return mesh;
+  };
+  const solids = geometry.solids.map(box => {
+    const mesh = makeSolid(box, box.id.endsWith('-floor') ? floor : deck);
+    if (waterway && box.maxY === pool.deck) declareGroundBox(mesh);
+    return mesh;
   });
+  const gateMaterial = waterway ? new MeshStandardMaterial({ color: '#9d4628' }) : undefined;
+  const gate = gateMaterial ? makeSolid(waterwayGate, gateMaterial) : undefined;
+  if (gate) gate.visible = false;
   const marker = new Mesh(new PlaneGeometry(pool.exitHalfWidth * 2, 1.2),
     new MeshStandardMaterial({ color: '#ce7c33' }));
   marker.name = 'Climb-out zone';
   marker.rotation.x = -Math.PI / 2;
   marker.position.set(0, pool.deck + .005, pool.maxZ + .6);
+  if (waterway) marker.userData.groundPickThrough = true;
   marker.userData.cameraObstruction = false;
   marker.raycast = () => {};
   environment.add(marker);
@@ -86,10 +100,20 @@ export function createPool(): Environment {
   light();
 
   return {
-    id: 'pool', scene, environment, spawn: { x: 0, y: pool.deck, z: pool.exitZ }, cityFeatures: false,
-    controls: sceneControlPolicy('open', { groundNavigation: false }),
+    id: waterway ? 'waterway' : 'pool', scene, environment, spawn: query.spawn, cityFeatures: false,
+    targetSpawn: waterway ? { x: 3.5, z: 8 } : undefined,
+    controls: sceneControlPolicy('open', { groundNavigation: waterway }),
+    waterwayGate: query instanceof WaterwayWorldQuery && gate ? {
+      get closed() { return query.gateClosed; },
+      toggle(position, capsule) {
+        if (!query.toggleGate(position, capsule)) return false;
+        gate.visible = query.gateClosed;
+        return true;
+      },
+    } : undefined,
     walkableWorld: {
-      bounds: poolGeometry.bounds, obstacles: [], query,
+      bounds: geometry.bounds, obstacles: [], query,
+      navigationWaypoints: waterway ? [-3.5, 0, 3.5].map(x => ({ x, y: pool.deck, z: -3.75 })) : undefined,
       groundHeight: (x, z) => {
         const surface = query.surfaceSample({ x, y: pool.deck, z });
         return surface.ok ? surface.value.height : pool.bottom;
@@ -128,6 +152,8 @@ export function createPool(): Environment {
     dispose() {
       for (const mesh of solids) mesh.geometry.dispose();
       for (const mesh of [marker, water]) { mesh.geometry.dispose(); mesh.material.dispose(); }
+      gate?.geometry.dispose();
+      gateMaterial?.dispose();
       deck.dispose();
       floor.dispose();
       sun.dispose();

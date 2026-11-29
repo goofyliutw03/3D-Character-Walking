@@ -1,5 +1,15 @@
 # 3D Character Walk Viewer
 
+## 授權
+
+- 專案原創程式碼採 [MIT](LICENSE)，另有授權聲明的檔案依其聲明。
+- 角色與城市素材沿用既有 CC0 1.0 聲明，涵蓋範圍見[角色來源](public/assets/characters/ATTRIBUTION.md)與[城市來源](public/assets/city/ATTRIBUTION.md)。
+- 室內與莊園的場景資產（包括對應的 `.blend` 與 `.glb`）依[場景來源紀錄](public/assets/environments/ATTRIBUTION.md)。重用或再散布前請向權利人確認。
+- `@needle-tools/engine` 透過 npm 安裝，使用與再散布依 [Needle EULA](https://cloud.needle.tools/eula)。其他第三方依賴依各自的授權條款。
+
+授權選擇與 GitHub 公開原始碼的通用做法見[非 3D 知識庫（Knowledge bank）](docs/knowledge-bank.md#開源授權與-github-公開原始碼)。
+
+
 團隊接手請先讀 [專案現況](docs/project-status.md)，其中整理六個交付里程碑、後續實作、剩餘驗收與取得方式。
 
 Environment → **Natural terrain / Wind Meadow**：32×32m 靜態丘陵、五棵樹與風動草。Terrain vegetation 可選 Standard（384叢）／Low（96叢）及風動開關；品質不改通行高度，減少動態效果凍結風動。沿用走跑跳、點地、相機與Profiles（terrain00起），地表／陰影／選點使用同源高度。規格及實際驗證見 [natural-terrain-validation](.kiro/specs/natural-terrain-validation/validation.md)。完整三維碰撞／活動範圍遮罩仍為待確認規劃。

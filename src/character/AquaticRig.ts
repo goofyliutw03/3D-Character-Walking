@@ -1,5 +1,5 @@
 import {
-  Box3, BoxGeometry, CapsuleGeometry, Group, Matrix4, Mesh, MeshStandardMaterial, Quaternion, SphereGeometry, Vector3,
+  Box3, BoxGeometry, CapsuleGeometry, ExtrudeGeometry, Group, Matrix4, Mesh, MeshStandardMaterial, Quaternion, Shape, SphereGeometry, Vector3,
   type Material, type Object3D,
 } from 'three';
 import { sampleSwimPose, type StrokeFrame, type SwimAppearance, type SwimOutfit, type SwimPose } from './SwimAppearance.ts';
@@ -31,6 +31,20 @@ const climbFrames: ReadonlyArray<readonly [number, StrokeFrame, StrokeFrame]> = 
     { pitch: .26, upperArm: [-.20, -.87, -.33], lowerArm: [.03, -.78, .34], thigh: [-.11, -.64, -.59], shin: [-.03, -.93, .37] }],
 ];
 
+function createFinBlade(): ExtrudeGeometry {
+  const outline = new Shape();
+  outline.moveTo(-.36, 0);
+  outline.quadraticCurveTo(-.32, .30, -.48, .68);
+  outline.quadraticCurveTo(-.59, .98, -.28, .99);
+  outline.quadraticCurveTo(0, 1.03, .28, .99);
+  outline.quadraticCurveTo(.59, .98, .48, .68);
+  outline.quadraticCurveTo(.32, .30, .36, 0);
+  outline.quadraticCurveTo(0, -.07, -.36, 0);
+  const blade = new ExtrudeGeometry(outline, { depth: 1, bevelEnabled: false, curveSegments: 8 });
+  blade.rotateX(Math.PI / 2);
+  return blade;
+}
+
 export class AquaticRig {
   private readonly joints = new Map<string, Joint>();
   private readonly feet: Foot[] = [];
@@ -40,6 +54,7 @@ export class AquaticRig {
   private readonly box = new BoxGeometry();
   private readonly sphere = new SphereGeometry(1, 16, 10);
   private readonly tank = new CapsuleGeometry(.5, 1, 4, 12);
+  private readonly finBlade = createFinBlade();
   private readonly materials: MeshStandardMaterial[];
   private outfit: SwimOutfit | undefined;
   private pose: SwimPose | 'tread' | undefined;
@@ -113,10 +128,10 @@ export class AquaticRig {
     });
     const head = bone('Head');
     const chest = bone('Chest');
-    const add = (outfit: OutfitPiece[], joint: Object3D, name: string, geometry: 'box' | 'sphere' | 'tank',
+    const add = (outfit: OutfitPiece[], joint: Object3D, name: string, geometry: 'box' | 'sphere' | 'tank' | 'fin',
       material: MeshStandardMaterial, offset: [number, number, number], dimensions: [number, number, number]): void => {
       const mount = new Group();
-      const mesh = new Mesh(geometry === 'box' ? this.box : geometry === 'sphere' ? this.sphere : this.tank, material);
+      const mesh = new Mesh(geometry === 'fin' ? this.finBlade : geometry === 'box' ? this.box : geometry === 'sphere' ? this.sphere : this.tank, material);
       joint.getWorldPosition(this.origin);
       pivot.worldToLocal(this.origin);
       mount.position.copy(this.origin).addScaledVector(this.target.fromArray(offset), height);
@@ -164,10 +179,12 @@ export class AquaticRig {
       const footSize = bounds.getSize(new Vector3()).divideScalar(height);
       const sole = bounds.getCenter(new Vector3()).sub(ankle).divideScalar(height);
       sole.y = (bounds.min.y - ankle.y) / height;
-      add(this.scuba, foot.object, 'Fin blade', 'box', trim,
-        [sole.x, sole.y - .006, sole.z + footSize.z * .48], [footSize.x * 1.23, .016, footSize.z * 1.45]);
+      add(this.scuba, foot.object, 'Fin blade', 'fin', trim,
+        [sole.x, sole.y + footSize.y * .08, sole.z + footSize.z * .05],
+        [footSize.x * 1.28, footSize.y * .10, footSize.z * 1.07]);
       add(this.scuba, foot.object, 'Fin foot pocket', 'sphere', neoprene,
-        [sole.x, sole.y + .018, sole.z], [footSize.x * .55, .028, footSize.z * .52]);
+        [sole.x, sole.y + footSize.y * .36, sole.z],
+        [footSize.x * .58, footSize.y * .39, footSize.z * .55]);
     }
     this.climbBones = [...Array.from(this.joints.values(), joint => joint.object), ...this.feet.map(foot => foot.object)];
     const standing = this.captureClimbPose();
@@ -294,8 +311,14 @@ export class AquaticRig {
     joint.quaternion.copy(this.rotation.premultiply(this.turn));
   }
 
+  get contextResources() {
+    // Inactive outfit pieces and replaced land materials can still own GPU registrations.
+    return [this.box, this.sphere, this.tank, this.finBlade, ...this.materials,
+      ...this.garments.flatMap(garment => garment.original)];
+  }
+
   dispose(): void {
     this.setOutfit(undefined);
-    for (const resource of [this.box, this.sphere, this.tank, ...this.materials]) resource.dispose();
+    for (const resource of [this.box, this.sphere, this.tank, this.finBlade, ...this.materials]) resource.dispose();
   }
 }

@@ -1,6 +1,7 @@
 {
   "name": "city-character-walk-viewer",
   "version": "0.1.0",
+  "license": "MIT",
   "private": true,
   "packageManager": "pnpm@11.25.0",
   "type": "module",

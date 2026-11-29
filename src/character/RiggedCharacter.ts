@@ -39,6 +39,7 @@ export class RiggedCharacter {
     return this.bodyBounds.makeEmpty().expandByObject(this.root, true);
   }
   get action(): CharacterAction { return this.selected; }
+  get contextResources() { return this.aquatic?.contextResources ?? []; }
   get height(): number { return this.definition.height; }
   get eyeHeight(): number {
     const center = this.height * .52, angle = this.aquatic?.pitch ?? 0;

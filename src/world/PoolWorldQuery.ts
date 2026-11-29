@@ -26,7 +26,15 @@ export class PoolWorldQuery implements WorldQuery {
   readonly capabilities = Object.freeze({
     geometry: 'ground-volume', motion: ['ground', 'swim'], horizontalRaycast: true,
   } as const);
-  private readonly geometry = new GroundWorldQuery(data);
+  protected geometry: GroundWorldQuery;
+  constructor(
+    readonly dimensions: { [K in keyof typeof pool]: number } = pool,
+    geometry: GroundData = data,
+    readonly spawn: Point3 = { x: 0, y: pool.deck, z: pool.exitZ },
+  ) { this.geometry = new GroundWorldQuery(geometry); }
+
+  entryAllowed(_position: Point3, _capsule: Capsule): boolean { return true; }
+  currentAt(_position: Point3): Point3 { return { x: 0, y: 0, z: 0 }; }
   private elapsed = 0;
 
   get time(): number { return this.elapsed; }
@@ -35,6 +43,7 @@ export class PoolWorldQuery implements WorldQuery {
   }
 
   waterAt(position: Point3) {
+    const pool = this.dimensions;
     if (!finitePoint(position) || position.x <= pool.minX || position.x >= pool.maxX ||
       position.z <= pool.minZ || position.z >= pool.maxZ) return null;
     return {
@@ -51,6 +60,7 @@ export class PoolWorldQuery implements WorldQuery {
   }
 
   exit(position: Point3, capsule: Capsule): Point3 | null {
+    const pool = this.dimensions;
     if (!this.waterAt(position)?.submerged || position.z < pool.maxZ - pool.exitReach ||
       Math.abs(position.x) + capsule.radius > pool.exitHalfWidth || pool.water - position.y > capsule.height) return null;
     const raised = { ...position, y: pool.deck };

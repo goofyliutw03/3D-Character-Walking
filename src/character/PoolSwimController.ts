@@ -1,6 +1,6 @@
 import { CharacterController } from './CharacterController.ts';
 import type { MovementIntent, MotionSnapshot, WalkableWorld } from './motion.ts';
-import { PoolWorldQuery, pool } from '../world/PoolWorldQuery.ts';
+import { PoolWorldQuery } from '../world/PoolWorldQuery.ts';
 import { finitePoint, type Capsule, type Point3 } from '../world/WorldQuery.ts';
 
 const step = 1 / 60;
@@ -13,13 +13,17 @@ export class PoolSwimController {
   private velocity = zero();
   private remainder = 0;
   private swimming = false;
+  private dryCheckpoint: Point3;
+  private manualEntry = true;
+  entryBlocked = false;
 
   constructor(world: WalkableWorld, capsule: Capsule) {
     if (!(world.query instanceof PoolWorldQuery)) throw Error('Pool query required');
     this.query = world.query;
-    this.ground = new CharacterController(world, capsule);
-    if (!this.ground.relocate({ x: 0, y: pool.deck, z: pool.exitZ })) throw Error('Pool spawn unavailable');
+    this.ground = new CharacterController(world, capsule, this.query.spawn);
+    if (!this.ground.relocate(this.query.spawn)) throw Error('Pool spawn unavailable');
     this.state = { ...this.ground.snapshot };
+    this.dryCheckpoint = this.state;
   }
 
   get snapshot(): Readonly<MotionSnapshot> { return { ...this.state }; }
@@ -45,27 +49,51 @@ export class PoolSwimController {
     else {
       if (!this.ground.relocate(next, snap)) return false;
       this.state = { ...this.ground.snapshot };
+      if (this.state.grounded) this.dryCheckpoint = this.state;
     }
     this.stop();
     return true;
+  }
+
+  recoverDry(): boolean {
+    if (!this.ground.relocate(this.dryCheckpoint) && !this.ground.relocate(this.query.spawn)) return false;
+    this.finishOnGround();
+    return true;
+  }
+
+  private finishOnGround(): void {
+    this.swimming = false;
+    this.state = { ...this.ground.snapshot };
+    this.dryCheckpoint = this.state;
+    this.stop();
   }
 
   climbOut(): boolean {
     if (!this.swimming) return false;
     const exit = this.query.exit(this.state, this.shape);
     if (!exit || !this.ground.relocate(exit)) return false;
-    this.swimming = false;
-    this.state = { ...this.ground.snapshot };
-    this.stop();
+    this.finishOnGround();
     return true;
   }
 
-  update(delta: number, intent: MovementIntent, speedOverride?: number): Readonly<MotionSnapshot> {
+  update(delta: number, intent: MovementIntent, speedOverride?: number, allowEntry = true): Readonly<MotionSnapshot> {
+    this.entryBlocked = false;
     if (!Number.isFinite(delta) || delta < 0 || delta > 3600 ||
       ![intent.x, intent.z, intent.vertical ?? 0].every(Number.isFinite)) return this.snapshot;
     if (!this.swimming) {
-      this.state = { ...this.ground.update(delta, intent, speedOverride) };
-      if (!this.query.waterAt(this.state)?.submerged) return this.snapshot;
+      if (this.state.grounded || !allowEntry) this.manualEntry = allowEntry;
+      const next = this.ground.update(delta, intent, speedOverride);
+      const wet = this.query.waterAt(next)?.submerged;
+      if (wet && (!this.manualEntry || !this.query.entryAllowed(next, this.shape))) {
+        this.entryBlocked = true;
+        this.recoverDry();
+        return this.snapshot;
+      }
+      this.state = { ...next };
+      if (!wet) {
+        if (this.state.grounded) this.dryCheckpoint = this.state;
+        return this.snapshot;
+      }
       this.swimming = true;
       this.stop();
       Object.assign(this.state, { grounded: false, action: 'jump' });
@@ -81,10 +109,11 @@ export class PoolSwimController {
       const acceleration = intent.run ? 16 : 9;
       const buoyancy = Math.min(4, (this.depth - this.shape.height * .55) * 7);
       const drag = Math.exp(-2.4 * step);
+      const current = this.query.currentAt(this.state);
       const next = {
-        x: (this.velocity.x + intent.x / scale * acceleration * step) * drag,
+        x: (this.velocity.x + (intent.x / scale * acceleration + current.x * 2.4) * step) * drag,
         y: (this.velocity.y + (vertical / scale * acceleration + buoyancy) * step) * drag,
-        z: (this.velocity.z + intent.z / scale * acceleration * step) * drag,
+        z: (this.velocity.z + (intent.z / scale * acceleration + current.z * 2.4) * step) * drag,
       };
       const speed = Math.hypot(next.x, next.y, next.z);
       const clamp = Math.max(1, speed / (intent.run ? 6 : 3.5));
@@ -102,7 +131,7 @@ export class PoolSwimController {
 
   private move(velocity: Point3): boolean {
     const position = { x: this.state.x, y: this.state.y, z: this.state.z };
-    const ceiling = pool.water - .08;
+    const ceiling = this.query.dimensions.water - .08;
     const rest = { x: velocity.x * step, y: velocity.y * step, z: velocity.z * step };
     if (rest.y > 0 && position.y + rest.y > ceiling) {
       rest.y = Math.max(0, ceiling - position.y);

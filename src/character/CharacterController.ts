@@ -37,9 +37,9 @@ export class CharacterController {
     if (!this.canPlace(this.state)) { this.capsule = previous; return false; }
     return true;
   }
-  constructor(world: WalkableWorld, private capsule: Capsule = defaultCapsule, spawn = { x: 0, z: 5 }) {
+  constructor(world: WalkableWorld, private capsule: Capsule = defaultCapsule, spawn: { x: number; y?: number; z: number } = { x: 0, z: 5 }) {
     this.query = worldQuery(world);
-    const surface = this.query.surfaceSample({ ...spawn, y: 0 });
+    const surface = this.query.surfaceSample({ ...spawn, y: spawn.y ?? 0 });
     if (!surface.ok || !this.canPlace({ ...spawn, y: surface.value.height })) throw new Error('Character spawn is unavailable');
     this.state = { ...spawn, y: surface.value.height, heading: Math.PI, speed: 0, grounded: true, action: 'idle' };
   }

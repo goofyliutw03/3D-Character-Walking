@@ -1,6 +1,6 @@
 import type { MovementIntent } from '../character/motion';
 
-export type MoveDirection = 'forward' | 'backward' | 'left' | 'right' | 'up' | 'down';
+export type MoveDirection = 'forward' | 'backward' | 'left' | 'right' | 'up' | 'down' | 'brake';
 const gameKeys = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'ShiftLeft', 'ShiftRight', 'Space']);
 
 export class InputManager {
@@ -11,11 +11,16 @@ export class InputManager {
   private runToggle = false;
   private jumpPending = false;
   private flightControls = false;
-  setFlightControls(enabled: boolean): void { this.stop(); this.flightControls = enabled; }
+  private spaceControls = false;
+  setFlightControls(enabled: boolean, space = false): void {
+    this.stop(); this.flightControls = enabled; this.spaceControls = space;
+  }
   constructor(win: Window = window, doc: Document = document, private readonly onManual: () => void = () => {}, private readonly onStop: () => void = () => {}) {
     const signal = this.events.signal;
     win.addEventListener('keydown', event => {
-      if (!(gameKeys.has(event.code) || this.flightControls && ['KeyE','KeyQ','KeyC'].includes(event.code)) || event.isComposing || this.editing(event.target) || event.altKey || event.ctrlKey || event.metaKey) return;
+      const accepted = gameKeys.has(event.code) || this.flightControls && ['KeyE','KeyQ','KeyC'].includes(event.code) ||
+        this.spaceControls && event.code === 'KeyB';
+      if (!accepted || event.isComposing || this.editing(event.target) || event.altKey || event.ctrlKey || event.metaKey) return;
       event.preventDefault();
       if (event.repeat) return;
       this.onManual();
@@ -33,7 +38,7 @@ export class InputManager {
     return !!target && 'closest' in target && typeof target.closest === 'function'
       && !!target.closest(selector);
   }
-  bindDirection(button: HTMLButtonElement, direction: MoveDirection): void {
+  bindDirection(button: HTMLButtonElement, direction: MoveDirection, activate?: () => void): void {
     const signal = this.events.signal;
     button.addEventListener('pointerdown', event => {
       if (event.button !== 0) return;
@@ -48,7 +53,10 @@ export class InputManager {
     button.addEventListener('pointercancel', release, { signal });
     button.addEventListener('lostpointercapture', release, { signal });
     button.addEventListener('click', event => {
-      if (event.detail === 0) { this.onManual(); this.latch = this.latch === direction ? undefined : direction; }
+      if (event.detail !== 0) return;
+      this.onManual();
+      if (activate) activate();
+      else if (direction !== 'brake') this.latch = this.latch === direction ? undefined : direction;
     }, { signal });
   }
   sample(): MovementIntent {
@@ -61,7 +69,8 @@ export class InputManager {
     const jump = this.jumpPending;
     this.jumpPending = false;
     const vertical = Number(jump || pressed('up', 'KeyE', 'Space')) - Number(pressed('down', 'KeyQ') || this.keys.has('KeyC'));
-    return { x, z, run: this.running, jump, ...(this.flightControls ? { vertical } : {}) };
+    return { x, z, run: this.running, jump, ...(this.flightControls ? { vertical } : {}),
+      ...(this.spaceControls ? { brake: pressed('brake', 'KeyB') } : {}) };
   }
   get running(): boolean { return this.runToggle || this.keys.has('ShiftLeft') || this.keys.has('ShiftRight'); }
   setRun(enabled: boolean): void { this.onManual(); this.runToggle = enabled; }

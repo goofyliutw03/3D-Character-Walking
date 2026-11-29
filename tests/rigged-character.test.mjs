@@ -7,12 +7,47 @@ import { Box3, Vector3, Group } from 'three';
 import { RiggedCharacter } from '../src/character/RiggedCharacter.ts';
 import { assetCatalog } from '../src/character/assetCatalog.ts';
 import { swimWaterlineHeight } from '../src/character/SwimController.ts';
+import { releaseSceneGpuResources } from '../src/engine/ContextResources.ts';
 
 const load = async name => {
   const b = readFileSync(new URL(`../public/assets/characters/${name}.glb`, import.meta.url));
   return new GLTFLoader().parseAsync(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength), '');
 };
 const motion = { x: 2, y: 0.075, z: 5, heading: 0.5, speed: 0, grounded: true, action: 'idle' };
+
+test('context loss invalidates both outfits and the land materials even when detached', async () => {
+  const model = new RiggedCharacter(await load('man'), assetCatalog.man);
+  try {
+    const meshResources = () => {
+      const resources = new Set();
+      model.root.traverse(mesh => {
+        if (!mesh.isMesh) return;
+        resources.add(mesh.geometry);
+        for (const material of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) resources.add(material);
+      });
+      return resources;
+    };
+    const land = meshResources();
+    model.update(motion, 0, { pose: 'dive', outfit: 'scuba' });
+    const scuba = meshResources();
+    model.update(motion, 0, { pose: 'breaststroke', outfit: 'swimwear' });
+    const swimwear = meshResources();
+    const counts = new Map();
+    for (const resource of new Set([...land, ...scuba, ...swimwear])) {
+      counts.set(resource, 0);
+      resource.addEventListener('dispose', () => counts.set(resource, counts.get(resource) + 1));
+    }
+    assert.ok([...scuba].some(resource => resource.isBufferGeometry && !swimwear.has(resource)));
+    assert.ok([...land].some(resource => resource.isMaterial && !swimwear.has(resource)));
+    releaseSceneGpuResources([model.root], model.contextResources);
+    for (const count of counts.values()) assert.equal(count, 1);
+    assert.deepEqual(meshResources(), swimwear);
+    model.update(motion, 0);
+    assert.deepEqual(meshResources(), land);
+  } finally {
+    model.dispose();
+  }
+});
 
 test('real GLB waterlines and cached climb poses blend from each swim stroke to standing', async () => {
   for (const [variant, definition] of Object.entries(assetCatalog)) {
@@ -140,6 +175,54 @@ test('three aquatic poses and both outfits fit all shipped rigs and restore land
       for (const [mesh, material] of original) assert.equal(mesh.material, material);
     } finally {
       model.dispose();
+    }
+  }
+});
+
+test('scuba fins fit the individual GLB feet and have a waisted blade with a rounded tip', async () => {
+  for (const [variant, definition] of Object.entries(assetCatalog)) {
+    const character = new RiggedCharacter(await load(variant), definition);
+    try {
+      character.update({ ...motion, heading: 0 }, 0, { outfit: 'scuba', pose: 'dive' });
+      character.root.updateMatrixWorld(true);
+      const fins = character.root.getObjectsByProperty('name', 'Fin blade');
+      const pockets = character.root.getObjectsByProperty('name', 'Fin foot pocket');
+      assert.equal(fins.length, 2, variant);
+      const feet = fins.map(fin => fin.parent.parent.getWorldPosition(new Vector3()));
+      const bounds = feet.map(() => new Box3());
+      character.root.traverse(mesh => {
+        if (!mesh.isSkinnedMesh) return;
+        let part = mesh;
+        while (part && !part.name.endsWith('_Feet')) part = part.parent;
+        if (!part) return;
+        const point = new Vector3();
+        for (let i = 0; i < mesh.geometry.getAttribute('position').count; i++) {
+          mesh.localToWorld(mesh.getVertexPosition(i, point));
+          const side = Math.abs(point.x - feet[0].x) < Math.abs(point.x - feet[1].x) ? 0 : 1;
+          bounds[side].expandByPoint(point);
+        }
+      });
+      for (const [index, fin] of fins.entries()) {
+        const foot = bounds[index];
+        const size = foot.getSize(new Vector3());
+        const center = foot.getCenter(new Vector3());
+        assert.ok(size.toArray().every(axis => axis > 0), variant);
+        const blade = new Box3().setFromObject(fin, true);
+        const pocket = new Box3().setFromObject(pockets[index], true);
+        assert.equal(fin.parent.parent, pockets[index].parent.parent);
+        assert.ok(Math.abs(pocket.getCenter(new Vector3()).x - center.x) < size.x * .05, variant);
+        assert.ok(Math.abs(pocket.getCenter(new Vector3()).z - center.z) < size.z * .05, variant);
+        assert.ok(Math.abs(blade.min.y - foot.min.y) < size.y * .05, variant);
+        assert.ok(blade.min.z > foot.min.z && blade.min.z < foot.max.z && blade.intersectsBox(pocket), variant);
+        assert.ok(blade.max.z > foot.max.z + size.z * .45 && blade.max.z < foot.max.z + size.z * .70, variant);
+        const vertices = fin.geometry.getAttribute('position');
+        const halfWidth = (min, max) => Math.max(...Array.from({ length: vertices.count }, (_, i) =>
+          vertices.getZ(i) >= min && vertices.getZ(i) <= max ? Math.abs(vertices.getX(i)) : 0));
+        assert.ok(halfWidth(.70, .94) > halfWidth(.18, .32) * 1.25, variant);
+        assert.ok(halfWidth(.99, 1.01) < halfWidth(.70, .94) * .8, variant);
+      }
+    } finally {
+      character.dispose();
     }
   }
 });

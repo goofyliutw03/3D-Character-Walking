@@ -54,6 +54,15 @@ export class SceneRenderer {
       console.warn('Environment shader preparation failed', error);
     }
   }
+  renderPreview(scene: Scene, camera: PerspectiveCamera, verticalFov: number): void {
+    this.renderer.info.reset();
+    this.fisheye?.finishBlend();
+    camera.aspect = this.width / this.height;
+    camera.fov = Math.atan(Math.tan(verticalFov * Math.PI / 360) * Math.max(1, .83 / camera.aspect)) * 360 / Math.PI;
+    camera.updateProjectionMatrix();
+    this.renderer.render(scene, camera);
+  }
+
   render(scene: Scene, fisheye: boolean | number = false, xray?: { subject: Object3D; environment: Object3D; staticBlockers: boolean }): void {
     this.renderer.info.reset();
     if (xray && !this.xray) this.xray = new CharacterXrayPass(this.supportsHalfFloatTargets());

@@ -19,6 +19,8 @@ import type { NeedleRuntime } from './NeedleRuntime';
 import { Character } from '../character/Character';
 import { CharacterController } from '../character/CharacterController';
 import { FlightController } from '../character/FlightController';
+import { SpaceFlightController } from '../character/SpaceFlightController';
+import { SpaceWorldQuery } from '../world/SpaceWorldQuery';
 import { PoolSwimController } from '../character/PoolSwimController';
 import { SwimController, swimAutoDepth, type SwimDepthDirection } from '../character/SwimController';
 import { defaultSwimAppearance, validSwimAppearance, type SwimAppearance } from '../character/SwimAppearance.ts';
@@ -52,7 +54,7 @@ import { CityBuildings, type CityAssetState } from '../scene/CityBuildings.ts';
 
 export type CameraPreset = CameraView;
 export interface SwimStatus { waterLocation: SwimController['waterLocation']; swimming: boolean; climbing: boolean; bottom: boolean; canClimb: boolean; atWaterline: boolean; submerged: boolean; cameraSubmerged: boolean; droppedTime: number; rigged: boolean }
-export interface CharacterStatus { flight: { mode: 'ground' | 'flight'; warning: string | null; droppedTime: number } | null; groundPenetration: boolean; autoRun: boolean; autoRunPaused: boolean; variant: CharacterVariant; action: MotionSnapshot['action']; running: boolean; following: boolean; firstPerson: boolean; cameraView: CameraView; navigation: NavigationStatus; tour: TourSnapshot; obstructionMode: ObstructionMode; motion: Readonly<MotionSnapshot>; walkSpeed: number; buildings: CityAssetState }
+export interface CharacterStatus { space: { warning: string | null } | null; flight: { mode: 'ground' | 'flight'; warning: string | null; droppedTime: number } | null; groundPenetration: boolean; autoRun: boolean; autoRunPaused: boolean; variant: CharacterVariant; action: MotionSnapshot['action']; running: boolean; following: boolean; firstPerson: boolean; cameraView: CameraView; navigation: NavigationStatus; tour: TourSnapshot; obstructionMode: ObstructionMode; motion: Readonly<MotionSnapshot>; walkSpeed: number; buildings: CityAssetState }
 
 export class ViewerApp {
   private mouseGain: number = mouseSensitivity.defaultValue;
@@ -71,7 +73,7 @@ export class ViewerApp {
   private readonly view: SceneRenderer;
   private readonly controls: OrbitControls;
   private readonly character: Character;
-  private movement: CharacterController | FlightController | SwimController | PoolSwimController;
+  private movement: CharacterController | FlightController | SwimController | PoolSwimController | SpaceFlightController;
   private cameraSubmerged = false;
   private readonly swimCameraPosition = new Vector3();
   private readonly swimCameraAim = new Vector3();
@@ -148,7 +150,8 @@ export class ViewerApp {
     this.input = new InputManager(window, document, () => { this.navigation.cancel(); this.tour.cancel(); this.tap?.cancel(); },
       () => {
         this.stopSwimSpiral();
-        if (this.movement instanceof FlightController || this.movement instanceof SwimController || this.movement instanceof PoolSwimController) this.movement.stop();
+        if (this.movement instanceof FlightController || this.movement instanceof SwimController ||
+          this.movement instanceof PoolSwimController || this.movement instanceof SpaceFlightController) this.movement.stop();
       });
     this.motion = this.movement.update(0, this.input.sample());
     this.city.updateLampShadowPosition(this.motion);
@@ -204,12 +207,13 @@ export class ViewerApp {
       () => this.cameraInput?.reset(), () => this.motion.action === 'idle');
     this.cameraModes.configureScene(this.scenes.controls);
     this.cameraInput = new CameraInputManager(canvas, {
-      lockEnabled: () => this.autoRun.enabled && !this.autoRun.paused && this.cameraModes.inputMode !== 'standard',
-      mode: () => this.cameraModes.inputMode,
+      lockEnabled: () => !this.dressingRoom && this.autoRun.enabled && !this.autoRun.paused && this.cameraModes.inputMode !== 'standard',
+      mode: () => this.dressingRoom ? 'standard' : this.cameraModes.inputMode,
       clearGesture: () => this.cameraModes.resetGestures(),
-      wheelEnabled: () => this.cameraModes.wheelEnabled,
+      wheelEnabled: () => !this.dressingRoom && this.cameraModes.wheelEnabled,
       reverseEnabled: () => this.autoRun.running,
       move: (dx, dy, ctrl, time) => {
+        if (this.dressingRoom) return;
         const mode = this.cameraModes.inputMode;
         this.autoRun.move(dx, dy, canvas.clientWidth, ctrl || mode === 'stationary-look',
           time, this.cameras.view, this.cameraInput.locked);
@@ -226,17 +230,19 @@ export class ViewerApp {
         this.setCamera(this.cameras.view);
       },
       reset: () => {
-        this.cameraModes.resetLook();
+        if (!this.dressingRoom) this.cameraModes.resetLook();
       },
       suspend: () => { this.stopSwimSpiral(); this.cameraModes.resetGestures(); this.autoRun.suspend(); this.characterReport?.(this.getCharacterStatus()); },
       toggle: () => this.setAutoRun(this.autoRun.inspecting || !this.autoRun.enabled ||
         this.cameraModes.inputMode === 'stationary-look'),
       mouseSensitivity: () => this.mouseGain,
-      depthEnabled: () => this.hasExternalSwimControls(),
+      depthEnabled: () => !this.dressingRoom && this.hasExternalSwimControls(),
       depth: direction => this.setSwimSpiral(direction),
     });
     this.mouseOrbit = new MouseOrbitGesture(canvas,
-      () => { this.tap.cancelCandidate(); this.cameras.beginCharacterOrbit(); },
+      () => {
+        if (!this.dressingRoom) { this.tap.cancelCandidate(); this.cameras.beginCharacterOrbit(); }
+      },
       cancelled => this.cameras.endCharacterOrbit(cancelled));
     canvas.tabIndex = 0;
     canvas.setAttribute('aria-label', 'Interactive city with a procedural character. Tap the ground to run there. Drag to orbit, pinch to zoom. Keyboard: WASD or arrows, Shift to run, Space to jump.');
@@ -247,6 +253,8 @@ export class ViewerApp {
     container.append(this.destinationMarker);
     this.tap = new TapGesture(canvas, point => {
       if (this.contextLost || this.disposed || !this.cameraModes.groundTapEnabled) return;
+      const waterway = this.scenes.active.id === 'waterway';
+      if (waterway && !this.motion.grounded) return;
       const rect = canvas.getBoundingClientRect();
       const target = this.groundPicker.pick({ x: point.x - rect.left, y: point.y - rect.top }, this.camera,
         rect.width, rect.height, this.cameras.fisheye, this.scenes.active.walkableWorld,
@@ -264,7 +272,7 @@ export class ViewerApp {
       event.preventDefault(); this.contextLost = true; this.scenes.cancel();
       this.view.releaseContextResources();
       resetShadowResources([this.scenes.root, this.city.scene]);
-      releaseSceneGpuResources([this.scenes.root, this.city.scene]);
+      releaseSceneGpuResources([this.scenes.root, this.city.scene], this.assets.current?.contextResources);
       this.stop(); this.destinationMarker.hidden = true;
       this.autoRun.clear();
       this.particles.clear(); this.particleReport?.(this.particles.snapshot);
@@ -276,8 +284,13 @@ export class ViewerApp {
     }, { signal: this.events.signal });
     canvas.addEventListener('webglcontextrestored', () => {
       this.view.restoreContext();
-      const valid = this.scenes.active.walkableWorld.query?.overlap(this.motion, this.movement.shape);
-      if (valid && (!valid.ok || valid.value)) { this.report('Recovery position invalid. Reload to recover.'); return; }
+      const valid = this.scenes.active.walkableWorld.query?.overlap(this.movement.snapshot, this.movement.shape);
+      if (valid && (!valid.ok || valid.value)) {
+        const recovered = this.movement instanceof SpaceFlightController ? this.movement.reset()
+          : this.environmentId === 'waterway' && this.movement instanceof PoolSwimController && this.movement.recoverDry();
+        if (!recovered) { this.report('Recovery position invalid. Reload to recover.'); return; }
+      }
+      this.motion = this.movement.snapshot;
       this.contextLost = false; this.lastTime = 0; this.report('WebGL2 · connection restored'); }, { signal: this.events.signal });
     document.addEventListener('visibilitychange', () => {
       this.lastTime = 0;
@@ -325,20 +338,32 @@ export class ViewerApp {
     const delta = Math.min((time - this.lastTime) / 1000 || 1 / 60, 0.05);
     this.lastTime = time;
     const active = this.scenes.active;
+    const dressingRoom = active.dressingRoom;
+    if (dressingRoom) {
+      dressingRoom.update(waterDelta);
+      const render = () => this.view.renderPreview(active.scene, dressingRoom.camera, dressingRoom.verticalFov);
+      if (this.needleReady && this.needle) this.needle.render(render);
+      else render();
+      this.sampleFrame(time);
+      return;
+    }
     if (active.cityFeatures) this.city.update(waterDelta);
     else active.update?.(waterDelta, this.reducedMotion.matches);
     this.scenes.syncAppearance();
     this.mouseOrbit.update(delta);
     const manual = this.input.sample();
     const swim = this.movement instanceof SwimController ? this.movement : undefined;
-    const manualOverride = (!this.autoRun.inspecting || !!swim) && !!(manual.x || manual.z || manual.jump || (swim && manual.vertical));
+    const boundedSwim = this.movement instanceof PoolSwimController ? this.movement : undefined;
+    const space = this.movement instanceof SpaceFlightController;
+    const swimming = !!swim || boundedSwim?.mode === 'swim';
+    const manualOverride = (!this.autoRun.inspecting || swimming) && !!(manual.x || manual.z || manual.jump || (swimming && manual.vertical));
     if (manualOverride) {
       this.stopSwimSpiral(); this.autoRun.stop(); this.navigation.cancel(); this.tour.cancel();
     }
     if (this.cameraInput.lockActive && !this.autoRun.enabled) this.cameraInput.releaseLock();
     const automated = this.tour.snapshot.status === 'running' || this.navigation.status === 'running';
     const pitch = swim?.mode === 'swim' && this.hasExternalSwimControls() ? this.autoRun.pitch : 0;
-    const intent = this.autoRun.running ? { x: Math.sin(this.autoRun.heading) * Math.cos(pitch),
+    const intent = space ? manual : this.autoRun.running ? { x: Math.sin(this.autoRun.heading) * Math.cos(pitch),
       z: Math.cos(this.autoRun.heading) * Math.cos(pitch), vertical: Math.sin(pitch), run: true, jump: false }
       : this.autoRun.active && !manualOverride ? { x: 0, z: 0, run: false, jump: false }
       : this.tour.snapshot.status === 'running' ? this.tour.sample(this.motion, delta)
@@ -346,7 +371,13 @@ export class ViewerApp {
     const speedOverride = automated ? (intent.run ? 4 : 1.8) : undefined;
     this.motion = swim ? swim.update(frameDelta, intent, speedOverride, this.autoRun.running ? this.swimSpiral : undefined,
       this.autoRun.running && swim.submerged && !manual.vertical && !manual.jump && !this.swimSpiral ? swimAutoDepth(pitch) : undefined)
-      : this.movement.update(this.movement instanceof CharacterController ? delta : frameDelta, intent, speedOverride);
+      : boundedSwim
+        ? boundedSwim.update(frameDelta, intent, speedOverride, !automated)
+        : this.movement.update(this.movement instanceof CharacterController ? delta : frameDelta, intent, speedOverride);
+    if (boundedSwim?.entryBlocked) {
+      this.autoRun.stop();
+      this.navigation.cancel();
+    }
     if (swim && this.swimSpiral) {
       this.autoRun.heading = this.motion.heading;
       if (swim.depthPathBlocked || !swim.canSwimVertically(this.swimSpiral)) this.stopSwimSpiral();
@@ -363,12 +394,13 @@ export class ViewerApp {
     this.particleReport?.(this.particles.snapshot);
     const immediate = this.reducedMotion.matches;
     const eyeHeight = (this.assets.current ?? this.character).eyeHeight;
-    this.swimEyeHeight = swim && !immediate && this.swimEyeHeight !== undefined
+    const smoothSwimCamera = !!(swim || boundedSwim);
+    this.swimEyeHeight = smoothSwimCamera && !immediate && this.swimEyeHeight !== undefined
       ? this.swimEyeHeight + (eyeHeight - this.swimEyeHeight) * (1 - Math.exp(-16 * delta))
-      : swim ? eyeHeight : undefined;
-    this.swimCameraY = swim && !immediate && this.swimCameraY !== undefined
+      : smoothSwimCamera ? eyeHeight : undefined;
+    this.swimCameraY = smoothSwimCamera && !immediate && this.swimCameraY !== undefined
       ? this.swimCameraY + (this.motion.y - this.swimCameraY) * (1 - Math.exp(-16 * delta))
-      : swim ? this.motion.y : undefined;
+      : smoothSwimCamera ? this.motion.y : undefined;
     this.desiredCamera.aspect = this.camera.aspect;
     this.desiredCamera.updateProjectionMatrix();
     this.syncCameraOffsets();
@@ -432,6 +464,10 @@ export class ViewerApp {
     const render = () => this.view.render(this.scenes.root, this.cameras.fisheyeAmount, xray);
     if (this.needleReady && this.needle) this.needle.render(render);
     else render();
+    this.sampleFrame(time);
+  }
+
+  private sampleFrame(time: number): void {
     if (this.sampleTime === undefined) {
       this.sampleTime = time;
       return;
@@ -445,6 +481,7 @@ export class ViewerApp {
     }
   }
   get environmentId(): EnvironmentId { return this.scenes.active.id; }
+  get dressingRoom() { return this.scenes.active.dressingRoom; }
   get cityFeatures(): boolean { return this.scenes.active.cityFeatures; }
 
   scanEnvironment(): void {
@@ -452,12 +489,16 @@ export class ViewerApp {
     this.view.environmentScan.start(this.motion);
   }
 
-  private createMovement(environment: Environment): CharacterController | FlightController | SwimController | PoolSwimController {
+  private createMovement(environment: Environment): ViewerApp['movement'] {
     const { id, walkableWorld, spawn, swim } = environment;
     const shape = characterCapsules[this.variant];
     if (swim) return new SwimController(walkableWorld, shape, spawn, swim.water, swim.exit);
     if (id === 'flight') return new FlightController(walkableWorld, shape);
-    if (id === 'pool') return new PoolSwimController(walkableWorld, shape);
+    if (id === 'space') {
+      if (!(walkableWorld.query instanceof SpaceWorldQuery)) throw Error('Space requires a finite volume');
+      return new SpaceFlightController(walkableWorld.query, shape, { ...spawn, y: spawn.y ?? 0 });
+    }
+    if (id === 'pool' || id === 'waterway') return new PoolSwimController(walkableWorld, shape);
     return new CharacterController(walkableWorld, shape, spawn);
   }
 
@@ -467,10 +508,12 @@ export class ViewerApp {
     return this.scenes.select(id, async () => {
       const next = id === 'city'
       ? this.cityEnvironment
+      : id === 'dressing-room' ? (await import('../scene/DressingRoom')).createDressingRoom()
       : id === 'room' ? await (await import('../scene/ManorScene')).createManor()
       : id === 'flight' ? (await import('../scene/FlightScene')).createFlight()
+      : id === 'space' ? (await import('../scene/SpaceScene')).createSpace()
       : id === 'swim' ? (await import('../scene/SwimScene')).createSwim()
-      : id === 'pool' ? (await import('../scene/PoolScene')).createPool()
+      : id === 'pool' || id === 'waterway' ? (await import('../scene/PoolScene')).createPool(id === 'waterway')
       : id === 'terrain' ? (await import('../scene/TerrainScene')).createTerrain()
       : (await import('../scene/CaveScene')).createCave();
       try {
@@ -482,7 +525,8 @@ export class ViewerApp {
     }, next => {
       this.stop();
       this.view.environmentScan.clear();
-      this.view.environmentScan.prepare(next.environment);
+      if (!next.dressingRoom) this.view.environmentScan.prepare(next.environment);
+      for (const label of this.actorLabels) label.hidden = true;
       this.sceneDefaults[next.id] ??= this.captureSceneSettings();
       const saved = this.sceneSettings[next.id];
       if (saved) this.applySceneSettings(saved);
@@ -491,7 +535,8 @@ export class ViewerApp {
       this.swimCameraY = undefined;
       this.swimEyeHeight = undefined;
       this.cameraSubmerged = false;
-      this.input.setFlightControls(next.id === 'flight' || next.id === 'swim' || next.id === 'pool');
+      this.input.setFlightControls(next.id === 'flight' || next.id === 'swim' || next.id === 'pool' || next.id === 'waterway' ||
+        next.id === 'space', next.id === 'space');
       this.movement.setWalkSpeed(speed);
       this.movement.relocate({ ...next.spawn, y: next.spawn.y ?? 0 });
       this.motion = this.movement.snapshot;
@@ -513,6 +558,7 @@ export class ViewerApp {
       this.cameraModes.configureScene(this.scenes.controls);
       this.cameras.select(this.cameras.view, this.getCameraSubject(), true);
       this.cameras.setFollowing(following, this.getCameraSubject(), true);
+      if (next.dressingRoom) this.controls.enabled = false;
       this.updateObstruction(0, true);
       this.character.update(this.motion, 0);
       if (this.assets.current) this.updateRiggedCharacter(this.assets.current, 0);
@@ -557,6 +603,10 @@ export class ViewerApp {
     this.sceneSettings = structuredClone(reset ? this.sceneDefaults : settings.scenes);
     const active = this.sceneSettings[this.environmentId];
     if (active) this.applySceneSettings(active);
+    if (this.movement instanceof SpaceFlightController) {
+      if (!this.movement.reset()) throw Error('Invalid space spawn');
+      this.motion = this.movement.snapshot;
+    }
     if (!this.setCharacter(settings.variant)) throw Error('Character needs more clearance');
     this.setSwimAppearance(reset ? defaultSwimAppearance : settings.swimAppearance ?? defaultSwimAppearance);
     this.setWalkSpeed(settings.walkSpeed);
@@ -577,6 +627,7 @@ export class ViewerApp {
     this.syncCameraOffsets();
     this.cameras.select(settings.camera, this.getCameraSubject(), true);
     this.cameras.setFollowing(settings.following, this.getCameraSubject(), true);
+    if (this.dressingRoom) this.controls.enabled = false;
     if (settings.cameraPose) this.cameras.restorePose(settings.cameraPose);
     this.cameras.update(this.getCameraSubject(), 0, true);
     this.updateObstruction(0, true);
@@ -633,6 +684,23 @@ export class ViewerApp {
     this.obstruction.update(this.desiredCamera, this.camera, this.controls.target, this.getCameraSubject(), delta, immediate,
 
       this.cameras.characterVisible, bounded ? this.indoorCameraBounds : undefined, !this.fixedManorStreet);
+    if (this.movement instanceof SpaceFlightController) {
+      const camera = this.camera;
+      const perspective = Math.tan(camera.fov * Math.PI / 360) * Math.hypot(1, camera.aspect);
+      const fisheye = this.cameras.fisheyeAmount > 0 ? Math.tan(80 * Math.PI / 180) * Math.SQRT2 : 0;
+      const factor = Math.hypot(1, Math.max(perspective, fisheye) / camera.zoom);
+      const shape = this.movement.shape;
+      const near = Math.min(camera.near, shape.radius * .9 / factor);
+      if (near !== camera.near) {
+        camera.near = near;
+        camera.updateProjectionMatrix();
+      }
+      const anchor = { x: this.motion.x, y: this.motion.y + shape.height / 2, z: this.motion.z };
+      const safe = this.movement.query.constrainCamera(anchor, camera.position, near * factor);
+      camera.position.set(safe.x, safe.y, safe.z);
+      camera.updateMatrixWorld(true);
+      return;
+    }
     const swim = this.scenes.active.swim;
     if (!swim || !this.cameras.characterVisible) return;
     const camera = this.camera;
@@ -745,6 +813,15 @@ export class ViewerApp {
     };
   }
 
+
+  get waterwayGateClosed(): boolean { return this.scenes.active.waterwayGate?.closed ?? false; }
+
+  toggleWaterwayGate(): boolean {
+    if (this.contextLost || this.disposed ||
+      !this.scenes.active.waterwayGate?.toggle(this.motion, this.movement.shape)) return false;
+    this.navigation.cancel();
+    return true;
+  }
 
   getWaterElapsed(): number { return this.scenes.active.swim?.water.shader.elapsed ?? this.city.waterElapsed; }
   setCharacter(variant: CharacterVariant): boolean {
@@ -884,7 +961,7 @@ export class ViewerApp {
   leaveWater(): boolean {
     if (!this.disposed && !this.contextLost && !document.hidden && this.movement instanceof PoolSwimController) {
       const accepted = this.movement.climbOut();
-      if (accepted) { this.input.stop(); this.motion = this.movement.snapshot; this.characterReport?.(this.getCharacterStatus()); }
+      if (accepted) { this.input.stop(); this.autoRun.stop(); this.motion = this.movement.snapshot; this.characterReport?.(this.getCharacterStatus()); }
       return accepted;
     }
     if (this.disposed || this.contextLost || document.hidden || !(this.movement instanceof SwimController)) return false;
@@ -941,8 +1018,13 @@ export class ViewerApp {
     model.root.position.set(fit.x, fit.y, fit.z);
   }
   bindDirection(button: HTMLButtonElement, direction: MoveDirection): void { this.input.bindDirection(button, direction); }
+  bindSpaceBrake(button: HTMLButtonElement): void {
+    this.input.bindDirection(button, 'brake', () => {
+      if (!this.disposed && !this.contextLost && !document.hidden && this.movement instanceof SpaceFlightController) this.movement.brake();
+    });
+  }
   getCharacterStatus(): CharacterStatus {
-    return { flight: this.movement instanceof FlightController ? { mode: this.movement.mode, warning: this.movement.warning?.id ?? null, droppedTime: this.movement.droppedTime } : null, groundPenetration: this.groundPenetration, autoRun: this.autoRun.enabled, autoRunPaused: this.autoRun.enabled && !this.autoRun.running, variant: this.variant, action: this.motion.action, running: this.autoRun.running || this.input.running || this.navigation.status === 'running' || (this.tour.snapshot.status === 'running' && this.tour.snapshot.speed > 1.8), following: this.cameras.following, firstPerson: this.cameras.view === 'first-person', cameraView: this.cameras.view, navigation: this.navigation.status, tour: this.tour.snapshot, obstructionMode: this.obstruction.mode, motion: { ...this.motion }, walkSpeed: this.movement.walkSpeed, buildings: this.buildings.state };
+    return { space: this.movement instanceof SpaceFlightController ? { warning: this.movement.warning } : null, flight: this.movement instanceof FlightController ? { mode: this.movement.mode, warning: this.movement.warning?.id ?? null, droppedTime: this.movement.droppedTime } : null, groundPenetration: this.groundPenetration, autoRun: this.autoRun.enabled, autoRunPaused: this.autoRun.enabled && !this.autoRun.running, variant: this.variant, action: this.motion.action, running: this.autoRun.running || this.input.running || this.navigation.status === 'running' || (this.tour.snapshot.status === 'running' && this.tour.snapshot.speed > 1.8), following: this.cameras.following, firstPerson: this.cameras.view === 'first-person', cameraView: this.cameras.view, navigation: this.navigation.status, tour: this.tour.snapshot, obstructionMode: this.obstruction.mode, motion: { ...this.motion }, walkSpeed: this.movement.walkSpeed, buildings: this.buildings.state };
   }
   setShadows(enabled: boolean): void {
     this.shadows = enabled;

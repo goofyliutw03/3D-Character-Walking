@@ -6,6 +6,7 @@ import type { EnvironmentLight } from './EnvironmentLights';
 import type { Headlamp } from './Headlamp';
 import { sceneControlPolicy, type SceneControlPolicy } from './SceneControlPolicy.ts';
 
+import type { DressingRoomPreview } from './DressingRoom';
 import type { EnvironmentId } from './EnvironmentId.ts';
 import type { SwimExit } from '../character/SwimController.ts';
 import type { WaterVolume } from '../water/WaterVolume.ts';
@@ -20,6 +21,7 @@ export interface Environment {
   readonly spawn: { x: number; y?: number; z: number };
   readonly targetSpawn?: { x: number; z: number };
   readonly cityFeatures: boolean;
+  readonly dressingRoom?: DressingRoomPreview;
   readonly controls?: SceneControlPolicy;
   readonly ceiling?: number;
   readonly maxPlacementHeight?: number;
@@ -34,6 +36,7 @@ export interface Environment {
     constrainCamera(position: Vector3, clearance: number): void;
     updateCamera(position: Point3): boolean;
   };
+  readonly waterwayGate?: { readonly closed: boolean; toggle(position: Point3, capsule: Capsule): boolean };
   readonly terrain?: {
     getSettings(): TerrainSettings;
     configure(patch: Partial<TerrainSettings>): boolean;

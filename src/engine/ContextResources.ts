@@ -1,9 +1,13 @@
-import { DirectionalLight, PointLight, SpotLight, Mesh, Line, Points, SkinnedMesh, Texture,
-  type BufferGeometry, type Material, type Object3D } from 'three';
+import { BufferGeometry, DirectionalLight, PointLight, SpotLight, Mesh, Line, Points, SkinnedMesh, Texture,
+  type Material, type Object3D } from 'three';
 
 /** Dispose GPU registrations during loss, retaining CPU attributes, pixels and scene membership. */
-export function releaseSceneGpuResources(roots: readonly Object3D[]): void {
+export function releaseSceneGpuResources(roots: readonly Object3D[], extra: readonly (BufferGeometry | Material)[] = []): void {
   const geometries = new Set<BufferGeometry>(), materials = new Set<Material>(), textures = new Set<Texture>();
+  for (const resource of extra) {
+    if (resource instanceof BufferGeometry) geometries.add(resource);
+    else materials.add(resource);
+  }
   for (const root of roots) root.traverse(object => {
     if (object instanceof Mesh || object instanceof Line || object instanceof Points) {
       geometries.add(object.geometry);

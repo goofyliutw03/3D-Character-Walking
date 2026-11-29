@@ -89,7 +89,7 @@ export function controlPanelContent(obstructionHint: string): string {
         <p class="hint" id="fps-recording-hint">FPS 跨越 30 或 15 門檻時，記錄 Panel 與 3D 狀態。瀏覽器可能要求允許自動下載。</p>
         <p class="hint" id="fps-recording-status" role="status"></p>` },
       { id: 'environment', label: 'Environment', open: true, content: `<label class="select-label" for="environment">Active environment</label>
-        <select id="environment"><option value="city">City street</option><option value="cave">Rock chamber</option><option value="terrain">Natural terrain</option><option value="flight">Bounded flight</option><option value="room">莊園豪宅</option><option value="swim">Tidal Pool</option><option value="pool">Bounded pool</option></select>
+        <select id="environment"><option value="city">City street</option><option value="cave">Rock chamber</option><option value="terrain">Natural terrain</option><option value="flight">Bounded flight</option><option value="room">莊園豪宅</option><option value="swim">Tidal Pool</option><option value="pool">Bounded pool</option><option value="waterway">Underground waterway</option><option value="space">Bounded space</option><option value="dressing-room">化妝室</option></select>
         <fieldset id="swim-controls" hidden><legend>Swimming</legend>
           <label for="swim-pose">游泳姿態</label>
           <select id="swim-pose"><option value="breaststroke">蛙式</option><option value="dive">一般潛水</option><option value="jellyfish">水母漂浮</option></select>
@@ -99,6 +99,7 @@ export function controlPanelContent(obstructionHint: string): string {
           <p class="hint">第三人稱與魚眼：Y 啟停自動游泳，滑鼠俯仰控制深度，I／O 螺旋下潛或上升。水面朝金色平台游動可上岸。</p>
           <button id="swim-exit" type="button">Climb onto the platform</button>
           <p id="swim-climb-hint" class="hint"></p>
+          <button id="waterway-gate" type="button" hidden>Close sluice gate</button>
           <p id="swim-result" class="hint" role="status"></p>
         </fieldset>
         <fieldset id="flight-controls" hidden><legend>Flight mode</legend>
