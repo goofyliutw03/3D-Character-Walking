@@ -1,5 +1,7 @@
 # Development plan
 
+2026-11-30 收斂化妝室 v2、獨立件試作與素材庫。六個交付里程碑、驗收依賴與新機恢復順序見 [1Y-29 交接清單](handoff-2026-11-30.md)。
+
 2026-11-29 [1Y-25] 有界太空首版已實作並發佈，包含三軸慣性、主動煞車、有限容積、同源障礙與近裁切保護。正式 Needle／legacy 和真機待驗範圍見 [有界太空驗證](../.kiro/specs/bounded-space-flight/validation.md)。
 
 2026-11-27：使用者明確授權全部 branches 的 commit／merge 至 main／push 與交接更新。保留既有整合版及本機有限水池、跨場景 Y 和 Release 版本資訊，決策／待驗與來源見 [main 交接清單](handoff-2026-11-27.md)。不新增里程碑，不將整合回歸視為跨設備或正式效能驗收。
