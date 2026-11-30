@@ -250,12 +250,12 @@ for i in range(20):
     t = i / 19
     angle = i * math.tau / 3
     obj = oval(f'Braid · Strand {i+1:02}', (.071 + .048*t + .011*math.cos(angle),
-               -.005 - .078*t + .01*math.sin(angle), 1.574 - .309*t),
+               -.005 - .098*t + .01*math.sin(angle), 1.574 - .309*t),
                (.018-.007*t, .015-.005*t, .023-.007*t), hair if i % 3 else hair_light)
     obj.rotation_euler.y = -.34 if i % 2 else .34
-    bind(obj, 'head')
-bind(oval('Braid · Tie', (.119, -.083, 1.248), (.014, .011, .011), palette[0][3]), 'head')
-bind(oval('Braid · Tail', (.123, -.084, 1.228), (.013, .009, .021), hair), 'head')
+    bind(obj, 'head', 'neck', 'chest')
+bind(oval('Braid · Tie', (.119, -.103, 1.248), (.014, .011, .011), palette[0][3]), 'chest')
+bind(oval('Braid · Tail', (.123, -.104, 1.228), (.013, .009, .021), hair), 'chest')
 
 
 def make_kit(index, kit):
@@ -268,12 +268,17 @@ def make_kit(index, kit):
     bind(loft(prefix + ' · Short jacket', tunic, cloth, wear['Tunic']), 'pelvis', 'spine', 'chest')
     for s in (-1, 1):
         suffix = 'L' if s == 1 else 'R'
+        cuff_z = 1.275 + .018*index
         bind(loft(prefix + ' · Sleeve ' + suffix, [
-            (s*.213, 0, 1.255 + .025*index, .047, .049),
+            (s*.211, 0, cuff_z, .047, .049),
             (s*.197, 0, 1.31, .055, .057), (s*.157, 0, 1.387, .052, .053)],
             facing, wear['Tunic']), 'upper_arm.' + suffix, 'chest')
+        bind(loft(prefix + ' · Sleeve binding ' + suffix, [
+            (s*.211, 0, cuff_z-.003, .048, .05),
+            (s*.209, 0, cuff_z+.009, .05, .052)],
+            metal, wear['Tunic']), 'upper_arm.' + suffix, 'chest')
         bind(loft(prefix + ' · Trouser ' + suffix, [(s*.102, .004, .082, .043, .042),
-            (s*.1, .015, .28, .049, .052), (s*.093, -.016, .504, .055, .055),
+            (s*.1, .013, .28, .044, .045), (s*.093, -.013, .504, .052, .052),
             (s*.088, .005, .724, .068, .074), (s*.074, .003, .97, .077, .08)],
             under if index == 0 else leather, wear['Trousers']),
             'thigh.' + suffix, 'shin.' + suffix, 'foot.' + suffix)
@@ -288,6 +293,9 @@ def make_kit(index, kit):
         top = .362 + index*.105
         bind(loft(prefix + ' · Boot cuff ' + suffix, [(s*.096, -.004, top-.021, .062, .062),
             (s*.096, -.004, top+.004, .063, .062)], facing, wear['Boots']), 'shin.' + suffix)
+        bind(stroke(prefix + ' · Boot seam ' + suffix, [
+            (s*.148, -.012, .13), (s*.152, -.010, .24), (s*.156, -.004, top-.012)],
+            .0028, metal, wear['Boots']), 'shin.' + suffix)
         bind(loft(prefix + ' · Bracer ' + suffix, [(s*.306, -.026, .959, .028, .028),
             (s*.289, -.022, 1.017, .033, .032), (s*.269, -.011, 1.075-index*.026, .042, .04)],
             leather if not index else metal, wear['Wrists']), 'forearm.' + suffix)
@@ -295,32 +303,36 @@ def make_kit(index, kit):
             (s*.315, -.027, .935, .026, .025)], metal, wear['Wrists']),
             'forearm.' + suffix)
         for front in (-1, 1):
-            hem = (.57 if front == -1 else .49) + index*.045
+            hem = (.57 if front == -1 else .49) - index*.035
             points = [(s*.022, front*.076, 1.022), (s*.129, front*.054, 1.022),
-                      (s*.164, front*.076, .83), (s*.218, front*.122, hem+.10),
-                      (s*.151, front*.134, hem), (s*.075, front*.11, hem+.105),
-                      (s*.054, front*.095, .836), (s*.104, front*.115, .82)]
+                      (s*.173, front*.093, .83), (s*.221, front*.132, hem+.10),
+                      (s*.151, front*.145, hem), (s*.071, front*.126, hem+.105),
+                      (s*.054, front*.109, .836), (s*.104, front*.125, .82)]
             faces = [(0, 1, 7), (0, 7, 6), (1, 2, 7), (2, 3, 7), (3, 4, 7), (4, 5, 7), (5, 6, 7)]
             if s * front > 0:
                 faces = [face[::-1] for face in faces]
-            panel = bind(mesh(prefix + f' · Panel {suffix} {front}', points, faces,
-                              cloth if front == 1 else facing, wear['Panels']),
-                         'pelvis', 'thigh.' + suffix)
-            panel.modifiers.new('Fabric thickness', 'SOLIDIFY').thickness = .006
-            bind(stroke(prefix + ' · Panel piping', points[2:6], .0035, metal, wear['Panels']),
-                 'pelvis', 'thigh.' + suffix)
+            panel = mesh(prefix + f' · Panel {suffix} {front}', points, faces,
+                         cloth if front == 1 else facing, wear['Panels'])
+            panel.data.materials.append(metal)
+            thickness = panel.modifiers.new('Fabric thickness', 'SOLIDIFY')
+            thickness.thickness = .009
+            thickness.material_offset_rim = 1
+            bind(panel, 'pelvis', 'thigh.' + suffix)
 
     bind(loft(prefix + ' · Waist belt', [(0, 0, .993, .151, .093),
         (0, 0, 1.03, .146, .092)], leather, wear['Tunic']), 'pelvis', 'spine')
     bind(oval(prefix + ' · Belt clasp', (0, -.094, 1.012), (.027, .01, .019), metal, wear['Tunic']),
          'pelvis', 'spine')
+    for x in (-.035, .035):
+        bind(oval(prefix + ' · Belt rivet', (x, -.091, 1.013), (.005, .004, .005),
+                  metal, wear['Tunic']), 'pelvis', 'spine')
     bind(stroke(prefix + ' · Diagonal closure', [(-.067, -.052, 1.406),
         (-.034, -.09, 1.35), (.02, -.109, 1.287), (.066, -.092, 1.194),
         (.09, -.06, 1.102), (.113, -.061, 1.015)], .009, facing, wear['Tunic']),
         'pelvis', 'spine', 'chest')
     head = wear['Headpiece']
     if index == 0:
-        attach(oval('Patrol · Open helmet shell', (0, .021, 1.673), (.084, .078, .061),
+        attach(oval('Patrol · Open helmet shell', (0, .021, 1.676), (.086, .081, .066),
                     leather, head), head_mount)
         attach(stroke('Patrol · Helmet brow', [(-.081, -.014, 1.652), (-.05, -.051, 1.637),
             (0, -.059, 1.634), (.05, -.051, 1.637), (.081, -.014, 1.652)],

@@ -10,6 +10,111 @@ async function load(outfit) {
   return new GLTFLoader().parseAsync(file.buffer.slice(file.byteOffset, file.byteOffset + file.byteLength), '');
 }
 
+test('independent tunic shares the validated skeleton and helmet follows the original rigid mount', async () => {
+  const group = new Group();
+  const assets = new Map();
+  const preview = new DressingRoomPreview(group, async id => {
+    const asset = await load(id);
+    assets.set(id, asset);
+    return asset;
+  });
+  await preview.select('moss-patrol');
+  const original = new Map();
+  group.traverse(node => {
+    if (['moss-patrol/torso', 'moss-patrol/head'].includes(node.userData.dressingRoomEquipmentId)) {
+      original.set(node.userData.name, node);
+    }
+  });
+  assert.equal(original.size, 14);
+  preview.play('Run');
+  preview.update(.2);
+  await Promise.all(['torso', 'head'].map(slot => preview.setIndependentPiece(slot, true)));
+  assert.equal(preview.piecePhase('torso'), 'independent');
+  assert.equal(preview.piecePhase('head'), 'independent');
+  const pairs = [];
+  group.traverse(node => {
+    const bundled = original.get(node.userData.name);
+    if (bundled && node !== bundled) pairs.push([node, bundled]);
+  });
+  assert.equal(pairs.length, original.size);
+  for (const time of [.1, .25, .4]) {
+    preview.update(time);
+    group.updateMatrixWorld(true);
+    for (const [piece, bundled] of pairs) {
+      assert.equal(piece.parent, bundled.parent);
+      assert.ok(piece.visible && !bundled.visible);
+      assert.equal(piece.skeleton, bundled.skeleton);
+      const from = new Vector3(), to = new Vector3();
+      for (let index = 0; index < piece.geometry.attributes.position.count; index++) {
+        piece.getVertexPosition(index, from).applyMatrix4(piece.matrixWorld);
+        bundled.getVertexPosition(index, to).applyMatrix4(bundled.matrixWorld);
+        assert.ok(from.distanceTo(to) < 1e-5, bundled.userData.name);
+      }
+    }
+  }
+  assert.equal(preview.motion, 'Run');
+  preview.tryDye('torso', 'cloth', '#a76463');
+  const [jacket, bundledJacket] = pairs.find(([, mesh]) => mesh.userData.name.endsWith('Short jacket'));
+  assert.notEqual(jacket.material, bundledJacket.material);
+  assert.ok(jacket.material.color.equals(bundledJacket.material.color));
+  assert.equal(jacket.material.color.getHexString(), 'a76463');
+  const released = [];
+  jacket.geometry.addEventListener('dispose', () => released.push('geometry'));
+  jacket.material.addEventListener('dispose', () => released.push('material'));
+  let sharedDisposals = 0;
+  const shared = jacket.skeleton;
+  const originalDispose = shared.dispose.bind(shared);
+  shared.dispose = () => { sharedDisposals++; originalDispose(); };
+  await preview.setIndependentPiece('torso', false);
+  assert.deepEqual(released.sort(), ['geometry', 'material']);
+  assert.equal(sharedDisposals, 0);
+  assert.ok(bundledJacket.visible);
+  assert.equal(preview.motion, 'Run');
+  preview.toggleHelmet();
+  assert.ok(pairs.filter(([piece]) => !piece.isSkinnedMesh).every(([piece]) => !piece.visible));
+  preview.dispose();
+  assert.equal(sharedDisposals, 1);
+  assert.equal(group.children.length, 0);
+});
+
+test('independent equipment load uses the latest request and keeps bundled pieces on failure', async () => {
+  const pending = [];
+  const group = new Group();
+  const preview = new DressingRoomPreview(group, id => id === 'elf-wardrobe' ? load(id) :
+    new Promise((resolve, reject) => pending.push({ resolve, reject })));
+  await preview.select('moss-patrol');
+  const first = preview.setIndependentPiece('torso', true);
+  await preview.setIndependentPiece('torso', false);
+  const second = preview.setIndependentPiece('torso', true);
+  const stale = await load('elf-patrol-torso');
+  let staleDisposed = false;
+  stale.scene.traverse(node => node.geometry?.addEventListener('dispose', () => { staleDisposed = true; }));
+  pending[1].reject(Error('network'));
+  await second;
+  pending[0].resolve(stale);
+  await first;
+  assert.ok(staleDisposed);
+  assert.equal(preview.piecePhase('torso'), 'error');
+  const jacket = [];
+  group.traverse(node => {
+    if (node.userData.name?.endsWith('Short jacket')) jacket.push(node);
+  });
+  assert.ok(jacket.some(node => node.visible && node.userData.dressingRoomVariant === 'moss-patrol'));
+  const retry = preview.setIndependentPiece('torso', true);
+  const invalid = await load('elf-patrol-torso');
+  invalid.scene.traverse(node => {
+    if (node.isSkinnedMesh) node.skeleton.boneInverses[0].elements[12] += .01;
+  });
+  pending[2].resolve(invalid);
+  await retry;
+  assert.equal(preview.piecePhase('torso'), 'error');
+  const last = preview.setIndependentPiece('torso', true);
+  preview.dispose();
+  pending[3].resolve(await load('elf-patrol-torso'));
+  await last;
+  assert.equal(group.children.length, 0);
+});
+
 test('exported choreography preserves ground contact, vertical backflips and three distinct swim cycles', async () => {
   for (const [asset, outfit] of [
     ['elf-wardrobe', 'moss-patrol'], ['elf-wardrobe', 'moon-court'],
@@ -227,6 +332,13 @@ test('stick figure wears only Workshop gear, toggles individual parts, and share
       assert.equal(preview.motion, clip);
       assert.ok(gear[1][1].every(part => !part.visible));
     }
+    preview.setAccessory('torso', 'workshop-gear');
+    preview.play('Combat Roll');
+    preview.update(.9);
+    model.traverse(node => {
+      if (node.userData.dressingRoomEquipment === 'back') assert.ok(node.visible);
+      if (node.userData.dressingRoomEquipment === 'bow') assert.equal(node.visible, false);
+    });
     const rig = model.getObjectByName('Stick_figure_rig');
     assert.ok(rig);
     preview.play('Jump');
@@ -256,6 +368,25 @@ test('an asset returned for the wrong character is rejected on load', async () =
     await preview.select('moss-patrol');
     assert.equal(preview.phase, 'error');
     assert.equal(parent.children.length, 0);
+  } finally {
+    preview.dispose();
+  }
+});
+
+test('declared equipment identifiers survive a change in Blender display names', async () => {
+  const preview = new DressingRoomPreview(new Group(), async file => {
+    const asset = await load(file);
+    asset.scene.traverse(node => {
+      if (node.userData.dressingRoomEquipment === 'left-wrist') node.name += '_renamed';
+    });
+    return asset;
+  });
+  try {
+    await preview.select('moss-patrol');
+    assert.equal(preview.phase, 'ready');
+    preview.tryEquipment('left-wrist', 'moon-court');
+    assert.equal(preview.equipmentSelection('left-wrist'), 'moon-court');
+    assert.equal(preview.equipmentSelection('right-wrist'), 'moss-patrol');
   } finally {
     preview.dispose();
   }
@@ -313,5 +444,86 @@ test('elf accessories switch immediately on the same playing rig and support bot
     assert.deepEqual(stage.children, [model]);
   } finally {
     preview.dispose();
+  }
+});
+
+test('trial, split equipment, and local looks preserve the playing rig and isolate dyes', async () => {
+  const storage = new Map();
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
+    getItem: key => storage.get(key) ?? null,
+    setItem: (key, value) => storage.set(key, value),
+  } });
+  const stage = new Group();
+  const preview = new DressingRoomPreview(stage, load);
+  const restored = new DressingRoomPreview(new Group(), load);
+  try {
+    await preview.select('moss-patrol');
+    preview.play('Walk');
+    preview.update(.25);
+    const rig = stage.children[0];
+    const parts = (slot, variant) => {
+      const found = [];
+      rig.traverse(object => {
+        if (object.userData.dressingRoomEquipmentId === variant + '/' + slot) found.push(object);
+      });
+      assert.ok(found.length);
+      return found;
+    };
+    preview.tryEquipment('left-wrist', 'moon-court');
+    preview.tryEquipment('bow', null);
+    assert.equal(preview.equipmentSelection('right-wrist'), 'moss-patrol');
+    assert.ok(parts('left-wrist', 'moon-court').every(part => part.visible));
+    assert.ok(parts('bow', 'moss-patrol').every(part => !part.visible));
+    assert.ok(parts('back', 'moss-patrol').some(part => part.visible));
+    preview.cancelLook();
+    assert.equal(preview.equipmentSelection('left-wrist'), 'moss-patrol');
+    assert.ok(parts('bow', 'moss-patrol').some(part => part.visible));
+    preview.toggleHelmet();
+    assert.ok(parts('head', 'moss-patrol').every(part => !part.visible));
+    preview.toggleHelmet();
+    assert.ok(parts('head', 'moss-patrol').every(part => part.visible));
+
+    const left = parts('left-wrist', 'moss-patrol').find(part => /leather/i.test(part.material.name));
+    const right = parts('right-wrist', 'moss-patrol').find(part => /leather/i.test(part.material.name));
+    const base = left.material.color.getHexString();
+    assert.notEqual(left.material, right.material);
+    preview.tryDye('left-wrist', 'leather', '#547a8b');
+    assert.equal(left.material.color.getHexString(), '547a8b');
+    assert.equal(right.material.color.getHexString(), base);
+    assert.equal(preview.saveLook(1), false);
+    preview.applyLook();
+    assert.equal(preview.saveLook(1), true);
+    preview.tryOutfit('moon-court');
+    preview.applyLook();
+    assert.equal(preview.setAccessory('wrists', 'moss-patrol'), true);
+    assert.equal(preview.equipmentSelection('left-wrist'), 'moss-patrol');
+    assert.equal(preview.equipmentSelection('right-wrist'), 'moss-patrol');
+    await restored.select('moon-court');
+    assert.equal(restored.saveLook(2), true);
+    assert.equal(preview.hasSavedLook(2), true);
+    assert.equal(left.material.color.getHexString(), base);
+    assert.equal(preview.loadLook(1), true);
+    assert.equal(left.material.color.getHexString(), '547a8b');
+    assert.equal(stage.children[0], rig);
+    assert.equal(preview.motion, 'Walk');
+
+    await restored.select('moss-patrol');
+    assert.equal(restored.loadLook(1), true);
+    assert.equal(restored.dyeSelection('left-wrist', 'leather'), '#547a8b');
+    await restored.selectCharacter('stick-figure');
+    assert.equal(restored.hasSavedLook(1), false);
+    assert.equal(restored.loadLook(1), false);
+    assert.equal(restored.saveLook(1), true);
+    assert.equal(preview.hasSavedLook(1), true);
+    await restored.selectCharacter('elf');
+    assert.equal(restored.dyeSelection('left-wrist', 'leather'), '#547a8b');
+    assert.equal(restored.loadLook(2), true);
+    assert.equal(restored.preset, 'moon-court');
+  } finally {
+    restored.dispose();
+    preview.dispose();
+    if (original) Object.defineProperty(globalThis, 'localStorage', original);
+    else delete globalThis.localStorage;
   }
 });

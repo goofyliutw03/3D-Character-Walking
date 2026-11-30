@@ -1,5 +1,7 @@
 """Export original dressing-room assets and their accessory metadata."""
 from pathlib import Path
+from runpy import run_path
+from uuid import uuid4
 
 import bpy
 
@@ -15,7 +17,7 @@ ELF_SLOTS = dict(zip(
 ))
 
 
-def export_preview(source, filename, body_name, kits, rig_name):
+def export_preview(source, target, body_name, kits, rig_name):
     bpy.ops.wm.open_mainfile(filepath=str(source))
     scene = bpy.context.scene
     rig = bpy.data.objects[rig_name]
@@ -53,8 +55,20 @@ def export_preview(source, filename, body_name, kits, rig_name):
                 obj['dressingRoomProp'] = 'held'
             elif 'Unstrung display bow' in obj.name or 'Display bow grip' in obj.name:
                 obj['dressingRoomProp'] = 'stowed'
+            slot = obj['dressingRoomSlot']
+            if obj.get('dressingRoomProp'):
+                slot = 'bow'
+            elif slot == 'wrists':
+                slot = 'left-wrist' if obj.name.endswith(' L') else 'right-wrist'
+            elif slot == 'props' or obj.name.endswith('Backpack'):
+                slot = 'back'
+            obj['dressingRoomEquipment'] = slot
+            obj['dressingRoomEquipmentId'] = f'{variant}/{slot}'
             obj.animation_data_clear()
             obj.hide_viewport = obj.hide_render = False
+            if obj.type == 'MESH' and (thickness := obj.modifiers.get('Fabric thickness')):
+                bpy.context.view_layer.objects.active = obj
+                bpy.ops.object.modifier_apply(modifier=thickness.name)
     scene.frame_set(1)
     scene.frame_set(0)
     rig.location = (0, 0, 0)
@@ -65,13 +79,34 @@ def export_preview(source, filename, body_name, kits, rig_name):
     for collection in selected:
         for obj in collection.all_objects:
             obj.select_set(True)
-    bpy.ops.export_scene.gltf(filepath=str(OUTPUT / filename), export_format='GLB',
-                              use_selection=True, export_animation_mode='NLA_TRACKS',
-                              export_frame_range=False, export_anim_slide_to_zero=True,
-                              export_animations=True, export_extras=True,
-                              export_optimize_animation_size=False)
+    result = bpy.ops.export_scene.gltf(filepath=str(target), export_format='GLB',
+                                       use_selection=True, export_animation_mode='NLA_TRACKS',
+                                       export_frame_range=False, export_anim_slide_to_zero=True,
+                                       export_animations=True, export_extras=True,
+                                       export_optimize_animation_size=False)
+    if 'FINISHED' not in result or not target.is_file():
+        raise RuntimeError(f'Blender did not export {target.name}')
 
-elf_kits = [('moss-patrol', '02  Moss Patrol'), ('moon-court', '03  Moon Court')]
-export_preview(SOURCE, 'elf-wardrobe.glb', '01  Shared body and rig', elf_kits, 'Elf rig')
-export_preview(ROOT / 'blender/stick-figure/stick-figure.blend', 'workshop-wardrobe.glb',
-               '01  Stick body and rig', [('workshop-gear', '02  Workshop gear')], 'Stick figure rig')
+def export_wardrobes(output):
+    elf_kits = [('moss-patrol', '02  Moss Patrol'), ('moon-court', '03  Moon Court')]
+    split = run_path(str(Path(__file__).with_name('split_dressing_room.py')))['split_elf_wardrobe']
+    filenames = ('elf-patrol-torso.glb', 'elf-patrol-head.glb', 'elf-wardrobe.glb', 'workshop-wardrobe.glb')
+    staging = output / f'.wardrobe-{uuid4().hex}'
+    # Keep the output directory's inherited Windows ACL when moving staged assets.
+    staging.mkdir()
+    try:
+        elf = staging / 'elf-wardrobe.glb'
+        export_preview(SOURCE, elf, '01  Shared body and rig', elf_kits, 'Elf rig')
+        split(elf)
+        export_preview(ROOT / 'blender/stick-figure/stick-figure.blend', staging / 'workshop-wardrobe.glb',
+                       '01  Stick body and rig', [('workshop-gear', '02  Workshop gear')], 'Stick figure rig')
+        for filename in filenames:
+            (staging / filename).replace(output / filename)
+    finally:
+        for filename in filenames:
+            (staging / filename).unlink(missing_ok=True)
+        staging.rmdir()
+
+
+if __name__ == '__main__':
+    export_wardrobes(OUTPUT)

@@ -5,9 +5,11 @@ import { solarControlsContent } from './SolarControls';
 import { headlampControlsContent } from './HeadlampControls';
 import { emotions, speechLimit } from '../expression/ExpressionManager';
 import { renderFunctionTree } from './FunctionTree';
+import { assetTransferContent } from './AssetTransfer.ts';
 
 export function controlPanelContent(obstructionHint: string): string {
   return renderFunctionTree([
+    { id: 'asset-library', label: '素材匯入與匯出', open: false, content: assetTransferContent },
     { id: 'character', label: 'Character', open: true, children: [
       { id: 'character-choice', label: 'Selection', open: true, content: `<span class="tag" id="character-source">LOADING</span><label class="select-label" for="character">Choose a character</label>
         <select id="character"><option value="man">Man</option><option value="woman">Woman</option><option value="child">Child</option></select>

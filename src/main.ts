@@ -18,6 +18,8 @@ import { LoadingPanel } from './ui/LoadingPanel';
 import type { ObstructionMode } from './camera/CameraObstruction';
 import { controlPanelContent } from './ui/controlPanelContent';
 import { ControlPanel } from './ui/ControlPanel';
+import { bindWardrobe, wardrobeContent } from './ui/WardrobeControls';
+import { bindAssetTransfer } from './ui/AssetTransfer.ts';
 import type { TrafficSnapshot } from './simulation/TrafficSimulation';
 import './style.css';
 
@@ -78,9 +80,6 @@ app.innerHTML = `
       <label>角色 <select id="dressing-character">
         <option value="elf">女精靈</option><option value="stick-figure">火柴人</option>
       </select></label>
-      <label>裝備 <select id="dressing-outfit">
-        <option value="moss-patrol">苔綠林巡</option><option value="moon-court">墨青月庭</option>
-      </select></label>
       <label>動作 <select id="dressing-motion">
         <option value="Walk">行走</option><option value="Run">跑步</option><option value="Jump">跳躍</option>
         <option value="Combat Roll">戰鬥翻滾</option><option value="Breaststroke">蛙式</option>
@@ -91,10 +90,7 @@ app.innerHTML = `
       <button id="dressing-stop" type="button">停止</button>
       <button id="dressing-retry" type="button" hidden>重試載入</button>
       <p id="dressing-status" role="status"></p>
-      <fieldset id="dressing-slots" hidden>
-        <legend>配件</legend>
-        <div id="dressing-accessories"></div>
-      </fieldset>
+      ${wardrobeContent}
     </section>
     <section class="movement-controls" aria-label="Movement controls">
       <div class="direction-pad" role="group" aria-label="Movement directions">
@@ -164,7 +160,10 @@ const reportAsset = (state: LoadingState): void => {
 };
 reportAsset({ phase: 'loading', stage: 'engine', message: 'Preparing the viewer…' });
 const uiEvents = new AbortController();
-const controls = document.querySelectorAll<HTMLButtonElement | HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>('button:not([data-panel-layout]), input, select, textarea');
+bindAssetTransfer(document.querySelector<HTMLElement>('#asset-transfer')!, uiEvents.signal);
+const controls = [...document.querySelectorAll<HTMLButtonElement | HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>(
+  'button:not([data-panel-layout]), input, select, textarea',
+)].filter(control => !control.closest('#asset-transfer'));
 controls.forEach(control => { if (control !== retryCharacter) control.disabled = true; });
 let viewer: ViewerApp | undefined;
 let fatal = false;
@@ -303,22 +302,7 @@ try {
   const syncHeadlamp = bindHeadlampControls(document.querySelector<HTMLFieldSetElement>('#headlamp-controls')!, viewer, uiEvents.signal);
   const dressingControls = document.querySelector<HTMLElement>('.dressing-controls')!;
   const dressingCharacter = document.querySelector<HTMLSelectElement>('#dressing-character')!;
-  const dressingOutfit = document.querySelector<HTMLSelectElement>('#dressing-outfit')!;
-  const dressingSlots = document.querySelector<HTMLFieldSetElement>('#dressing-slots')!;
-  const dressingAccessories = document.querySelector<HTMLElement>('#dressing-accessories')!;
-  const accessoryLabels = {
-    head: ['頭件', '林巡輕盔', '月庭銀額冠', '工坊頭盔'],
-    torso: ['上身', '林巡短衣', '月庭短衣', '工坊胸背甲'],
-    panels: ['衣片', '林巡開衩衣片', '月庭開衩衣片', ''],
-    trousers: ['長褲', '林巡長褲', '月庭長褲', ''],
-    boots: ['靴子', '林巡短筒靴', '月庭高筒靴', ''],
-    wrists: ['腕部', '林巡護腕', '月庭護腕', '工坊護腕'],
-    props: ['背具', '林巡背具', '月庭背具', ''],
-    shins: ['護脛', '', '', '工坊護脛'],
-  };
-  const accessoryVariantIndex = { 'moss-patrol': 1, 'moon-court': 2, 'workshop-gear': 3 } as const;
-  let accessoryCharacter = '';
-  const outfitLabels = { 'moss-patrol': '苔綠林巡', 'moon-court': '墨青月庭', 'workshop-gear': '琥珀工坊' };
+  const syncWardrobe = bindWardrobe(dressingControls, () => viewer!.dressingRoom, uiEvents.signal);
   const dressingMotion = document.querySelector<HTMLSelectElement>('#dressing-motion')!;
   const dressingPlay = document.querySelector<HTMLButtonElement>('#dressing-play')!;
   const dressingStop = document.querySelector<HTMLButtonElement>('#dressing-stop')!;
@@ -327,32 +311,10 @@ try {
   const syncDressingRoom = (): void => {
     const room = viewer!.dressingRoom;
     dressingControls.hidden = !room;
+    syncWardrobe();
     if (!room) return;
     room.onChange = syncDressingRoom;
     dressingCharacter.value = room.character;
-    if (accessoryCharacter !== room.character) {
-      accessoryCharacter = room.character;
-      const custom = new Option('自訂搭配', 'custom');
-      custom.disabled = true;
-      dressingOutfit.replaceChildren(...room.outfits.map(outfit => new Option(outfitLabels[outfit], outfit)), custom);
-      dressingAccessories.replaceChildren(...room.slots.map(slot => {
-        const label = document.createElement('label');
-        label.textContent = accessoryLabels[slot][0]!;
-        const select = document.createElement('select');
-        select.dataset.slot = slot;
-        select.append(new Option('不裝備', ''),
-          ...room.outfits.map(variant => new Option(accessoryLabels[slot][accessoryVariantIndex[variant]]!, variant)));
-        label.append(select);
-        return label;
-      }));
-    }
-    dressingOutfit.value = room.preset;
-    dressingSlots.hidden = false;
-    dressingSlots.disabled = room.phase !== 'ready';
-    for (const select of dressingAccessories.querySelectorAll('select')) {
-      const slot = room.slots.find(value => value === select.dataset.slot);
-      if (slot) select.value = room.slotSelection(slot) ?? '';
-    }
     dressingPlay.disabled = room.phase !== 'ready';
     dressingStop.disabled = !room.motion;
     dressingRetry.hidden = room.phase !== 'error';
@@ -365,19 +327,6 @@ try {
     const character = dressingCharacter.value;
     if (character === 'elf' || character === 'stick-figure') void viewer!.dressingRoom?.selectCharacter(character);
   }, { signal: uiEvents.signal });
-  dressingSlots.addEventListener('change', event => {
-    const room = viewer!.dressingRoom;
-    const select = event.target;
-    if (!room || !(select instanceof HTMLSelectElement)) return;
-    const slot = room.slots.find(value => value === select.dataset.slot);
-    const variant = room.outfits.find(value => value === select.value);
-    if (slot && (variant || !select.value)) room.setAccessory(slot, variant ?? null);
-  }, { signal: uiEvents.signal });
-  dressingOutfit.addEventListener('change', () => {
-    const room = viewer!.dressingRoom;
-    const outfit = room?.outfits.find(value => value === dressingOutfit.value);
-    if (outfit) void room?.select(outfit);
-  }, { signal: uiEvents.signal });
   dressingPlay.addEventListener('click', () => {
     const room = viewer!.dressingRoom;
     const motion = room?.motions.find(value => value === dressingMotion.value);
@@ -386,7 +335,7 @@ try {
   dressingStop.addEventListener('click', () => viewer!.dressingRoom?.stop(), { signal: uiEvents.signal });
   dressingRetry.addEventListener('click', () => {
     const room = viewer!.dressingRoom;
-    if (room) void room.select(room.outfit);
+    if (room) void room.select(room.outfit, true);
   }, { signal: uiEvents.signal });
   let environmentRequest = 0;
   let environmentOperation = Promise.resolve();
