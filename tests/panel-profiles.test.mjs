@@ -75,6 +75,22 @@ test('flight profiles validate and roundtrip without migrating existing v1 city 
  const bad=structuredClone(s);bad.scenes.flight.lights=[{id:'illegal'}];assert.equal(validViewerSettings(bad),false);
  assert.equal(validViewerSettings(citySettings()),true);
 });
+test('profiles preserve the dressing room snapshot as both the active and a visited scene', () => {
+  const city = citySettings();
+  city.scenes['dressing-room'] = structuredClone(city.scenes.city);
+  const dressingRoom = { ...city, environment: 'dressing-room' };
+  const history = new ProfileHistory();
+  history.save('dressing-room', dressingRoom);
+  history.save('city', city);
+  const restored = parseProfiles(JSON.stringify(history.data), validViewerSettings);
+  assert.deepEqual(restored.profiles.map(profile => profile.settings), [dressingRoom, city]);
+
+  for (const invalid of [{ headlamp: {} }, { lights: [{ id: 'sun' }] }]) {
+    const bad = structuredClone(city);
+    Object.assign(bad.scenes['dressing-room'], invalid);
+    assert.equal(validViewerSettings(bad), false);
+  }
+});
 test('OPFS refusal writes fallback and newer fallback wins on reload',async()=>{
  let primary=null,secondary=null;const factories=[async()=>({name:'OPFS test',read:async()=>primary,write:async()=>{throw Error('denied')}}),async()=>({name:'IndexedDB test',read:async()=>secondary,write:async t=>{secondary=t;}})];
  const store=new ProfileStorage(factories);await store.read();await store.write('{"temp":{"createdAt":2},"profiles":[]}');assert.match(store.mode,/IndexedDB/);
