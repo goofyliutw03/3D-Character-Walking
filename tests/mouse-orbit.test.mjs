@@ -6,6 +6,11 @@ import { CameraController } from '../src/camera/CameraController.ts';
 import { FirstPersonCamera } from '../src/camera/FirstPersonCamera.ts';
 import { MouseOrbitGesture } from '../src/input/MouseOrbitGesture.ts';
 import { TapGesture } from '../src/input/TapGesture.ts';
+import { createCave } from '../src/scene/CaveScene.ts';
+import { createFlight } from '../src/scene/FlightScene.ts';
+import { createPool } from '../src/scene/PoolScene.ts';
+import { createSwim } from '../src/scene/SwimScene.ts';
+import { createTerrain } from '../src/scene/TerrainScene.ts';
 const subject = { x: 10, y: 0, z: 5, heading: 0, height: 1.8, eyeHeight: 1.6, eyeForward: 0.17 };
 const setup = () => {
   const camera = new PerspectiveCamera(43, 1, 0.1, 200);
@@ -49,6 +54,34 @@ test('character orbit: held center tracks subject, cancel freezes, reduced motio
   assert.equal(controls.target.x, 22); assert.equal(rig.fisheye, true);
   rig.select('street', subject, true); const fixed = controls.target.clone();
   rig.update(subject, 0.05, false); assert.deepEqual(controls.target, fixed);
+});
+test('character orbit stays finite near the end of centering across environment framing policies', () => {
+  const environments = [createCave(), createFlight(), createTerrain(), createSwim(), createPool()];
+  try {
+    const policies = [...environments.map(scene => scene.controls),
+      { framing: 'outdoor' }, // City default
+      { framing: 'indoor', staticFraming: {
+        overview: { position: [28, 25, 32], target: [0, 5, 0] },
+        street: { position: [0, 4.8, 24], target: [0, 5, 0] },
+        overhead: { position: [0, 48, .01], target: [0, 0, 0] },
+      } }, // Manor framing, without loading its browser asset
+    ];
+    for (const policy of policies) for (const view of ['overview', 'street', 'overhead']) {
+      for (const hz of [60, 90, 120, 144]) {
+        const { camera, controls, rig } = setup();
+        rig.setIndoor(policy.framing === 'indoor', policy.staticFraming);
+        rig.select(view, subject, true);
+        rig.beginCharacterOrbit();
+        for (let frame = 0; frame < hz; frame++) {
+          rig.update(subject, 1 / hz, false);
+          assert.ok([...camera.position.toArray(), ...camera.quaternion.toArray(), ...controls.target.toArray()].every(Number.isFinite));
+        }
+        assert.ok(controls.target.distanceTo(new Vector3(10, 1.17, 5)) < 1e-8);
+      }
+    }
+  } finally {
+    for (const scene of environments) scene.dispose();
+  }
 });
 test('mouse gesture: short click preserved, drag/hold trigger once, cancellation and dispose clear state', () => {
   const win = new EventTarget(), doc = Object.assign(new EventTarget(), { hidden: false });

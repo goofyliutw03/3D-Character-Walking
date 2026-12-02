@@ -4,6 +4,8 @@
 包含原 [2A-1]～[2A-8] 主題索引、名詞中英對照、逐幀流程、目前程式位置與驗證限制；
 下列 tag 為歷史快照，不能代表工作樹中的 Needle、多場景及新輸入功能已包含在該 tag。
 
+[專案建立指南](project-setup-guide.md) 說明入門名詞，以及從確認需求與版本到本機預覽及正式發佈的任務順序。
+
 Development branch: `codex/v02-particle-system`.
 Annotated Git tag: `dev/v02-water-lighting-inspector`.
 

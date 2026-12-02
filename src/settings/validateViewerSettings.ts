@@ -1,7 +1,7 @@
 import { validHeadlamp } from '../scene/HeadlampSettings.ts';
 import { isEnvironmentId } from '../scene/EnvironmentId.ts';
 import { validSolar } from '../scene/SolarPosition.ts';
-import type { ViewerSettings } from './ViewerSettings';
+import type { CameraPose, ViewerSettings } from './ViewerSettings';
 import { SceneObjectIndex } from '../inspector/SceneObjectIndex.ts';
 import { validSwimAppearance } from '../character/SwimAppearance.ts';
 import { validMouseSensitivity } from './MouseSensitivity.ts';
@@ -9,6 +9,11 @@ const range = (v: number, min: number, max: number): boolean => Number.isFinite(
 const color = (v: string): boolean => typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v);
 const bool = (...values: unknown[]): boolean => values.every(v => typeof v === 'boolean');
 const point = (value: unknown): boolean => Array.isArray(value) && value.length === 3 && value.every(Number.isFinite);
+export function validCameraPose(pose: CameraPose | null): pose is CameraPose {
+  return !!pose && point(pose.position) && point(pose.target) && Number.isFinite(pose.yaw) &&
+    range(pose.pitch, -Math.PI / 2, Math.PI / 2) && range(pose.zoom, .25, 4);
+}
+
 export function validViewerSettings(value: unknown): value is ViewerSettings {
   if (!value || typeof value !== 'object') return false;
   const s = value as ViewerSettings;
@@ -21,8 +26,7 @@ export function validViewerSettings(value: unknown): value is ViewerSettings {
       !['none','happy','sad','angry','surprised'].includes(s.expression.emotion) || typeof s.expression.speech !== 'string' || Array.from(s.expression.speech).length > 160) return false;
     const t=s.traffic, p=s.particles, w=s.water;
     const pose = s.cameraPose;
-    if (pose !== undefined && (!pose || !point(pose.position) || !point(pose.target) ||
-      !Number.isFinite(pose.yaw) || !range(pose.pitch, -Math.PI / 2, Math.PI / 2) || !range(pose.zoom, .25, 4))) return false;
+    if (pose !== undefined && !validCameraPose(pose)) return false;
     if (s.projectileAim !== undefined && s.projectileAim !== 'target' && s.projectileAim !== 'camera') return false;
     if (s.swimAppearance !== undefined && !validSwimAppearance(s.swimAppearance)) return false;
     if (s.mouseSensitivity !== undefined && !validMouseSensitivity(s.mouseSensitivity)) return false;

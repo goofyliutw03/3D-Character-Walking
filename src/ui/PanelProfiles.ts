@@ -1,8 +1,9 @@
 import type { ViewerApp } from '../engine/ViewerApp';
 import type { ViewerSettings } from '../settings/ViewerSettings';
-import { validViewerSettings } from '../settings/validateViewerSettings';
-import { ProfileHistory, parseProfiles } from '../settings/PanelProfiles';
-import { ProfileStorage } from '../settings/ProfileStorage';
+import { validViewerSettings } from '../settings/validateViewerSettings.ts';
+import { ProfileHistory, parseProfiles } from '../settings/PanelProfiles.ts';
+import { ProfileStorage } from '../settings/ProfileStorage.ts';
+import { sanitizePanelSnapshot } from '../settings/sanitizePanelSnapshot.ts';
 import type { ControlPanel } from './ControlPanel';
 import type { FpsBoundary } from './FpsHealth';
 
@@ -38,15 +39,24 @@ export class PanelProfiles {
   private busy = true;
   private protectedRead = false;
   private timer: ReturnType<typeof setTimeout> | undefined;
+  private integrityTimer: ReturnType<typeof setInterval> | undefined;
+  private automaticPending = false;
+  private automaticRequested = false;
   private queue: Promise<void> = Promise.resolve();
   private last = '';
+  private issues = '';
+  private savedIssues = '';
+  private usingPreviousSnapshot = false;
+  private message = '';
+  private readonly lastValid = new Map<ViewerSettings['environment'], PanelSettings>();
   constructor(private readonly root: HTMLElement, private readonly viewer: ViewerApp,
     private readonly panel: ControlPanel, private readonly sync: (settings: ViewerSettings) => void,
     private readonly settled: () => Promise<void> = () => Promise.resolve()) {
     this.select = root.querySelector<HTMLSelectElement>('#panel-profile')!;
     this.status = root.querySelector<HTMLElement>('#profile-status')!;
     this.buttons = ['panel-save','panel-reset'].map(id=>root.querySelector<HTMLButtonElement>('#'+id)!);
-    this.defaults = this.capture();
+    this.defaults = this.checkedCapture();
+    this.last = JSON.stringify(this.defaults);
     this.disable(true);
   }
   private fields(): (HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement)[] {
@@ -76,8 +86,43 @@ export class PanelProfiles {
       !!s.layout && Number.isFinite(s.layout.width) && s.layout.width>=260 && s.layout.width<=520 && typeof s.layout.collapsed==='boolean' &&
       !!s.layout.open && typeof s.layout.open==='object' && Object.keys(s.layout.open).length<=20000 && Object.values(s.layout.open).every(v=>typeof v==='boolean');
   };
+  private recover = (value: unknown): PanelSettings | undefined => {
+    const { value: sanitized, issues } = sanitizePanelSnapshot(value);
+    if (issues.length) this.reportIssues(issues);
+    if (issues.length && this.valid(sanitized) && !sanitizePanelSnapshot(sanitized).issues.length) return sanitized;
+  };
   private disable(value: boolean): void { this.select.disabled=value; this.buttons.forEach(b=>b.disabled=value); }
-  private report(message: string): void { this.status.textContent = `${this.storage.mode} · ${message}`; }
+  private report(message = this.message): void {
+    this.message = message;
+    const status = [this.storage.mode, message, this.issues].filter(Boolean).join(' · ');
+    if (this.status.textContent !== status) this.status.textContent = status;
+  }
+  private reportIssues(issues: string[]): void {
+    const summary = issues.slice(0, 5).join(', ') + (issues.length > 5 ? ` (+${issues.length - 5})` : '');
+    const notice = summary ? `Invalid panel values: ${summary}` : '';
+    if (this.issues !== notice) {
+      this.issues = notice;
+      if (notice) console.error('Invalid panel values', issues);
+      else this.savedIssues = '';
+      this.report();
+    }
+  }
+  private checkedCapture(): PanelSettings {
+    const raw = this.capture();
+    const previous = this.lastValid.get(raw.runtime?.environment);
+    const { value, issues } = sanitizePanelSnapshot(raw, previous);
+    this.reportIssues(issues);
+    if (this.valid(value) && (issues.length === 0 || sanitizePanelSnapshot(value).issues.length === 0)) {
+      this.usingPreviousSnapshot = false;
+      this.lastValid.set(value.runtime.environment, value);
+      return value;
+    }
+    if (issues.length && previous) {
+      this.usingPreviousSnapshot = true;
+      return previous;
+    }
+    throw Error('Invalid panel settings; no valid snapshot to save');
+  }
   private render(): void {
     this.select.replaceChildren();
     for (const name of ['temp', ...this.history.data.profiles.slice().reverse().map(p=>p.name)]) {
@@ -85,13 +130,14 @@ export class PanelProfiles {
     }
     this.select.value=this.history.selected;
   }
-  private async persist(explicit = false): Promise<void> {
-    if (this.protectedRead && !explicit) { this.report('Not saved · damaged file kept; Save or Panel.Reset to replace'); return; }
+  private async persist(explicit = false, message = 'Saved'): Promise<boolean> {
+    if (this.protectedRead && !explicit) { this.report('Not saved · damaged file kept; Save or Panel.Reset to replace'); return false; }
     await this.storage.write(JSON.stringify(this.history.data, null, 2));
-    this.protectedRead=false; this.report('Saved');
+    this.protectedRead=false; this.report(message); return true;
   }
   private async apply(settings: PanelSettings, reset = false): Promise<void> {
     await this.viewer.applyPanelSettings(settings.runtime, reset);
+    if (this.events.signal.aborted) return;
     this.sync(settings.runtime);
     for (const el of this.fields()) {
       // Applied settings are synchronized from the viewer; these fields also hold unapplied edits.
@@ -102,17 +148,18 @@ export class PanelProfiles {
     }
     for (const el of this.details()) el.open=settings.layout.open[el.id] ?? this.defaults.layout.open[el.id] ?? false;
     this.panel.applySettings(settings.layout);
-    this.last=JSON.stringify(this.capture());
+    this.last=JSON.stringify(this.checkedCapture());
   }
   private enqueue(operation: () => Promise<void>, exclusive = true): void {
     this.queue=this.queue.then(async()=>{
       if (this.events.signal.aborted) return;
       if (exclusive) { this.busy=true; this.disable(true); this.root.inert=true; }
       try { await operation(); }
-      catch(error) { this.report('Not saved / applied · '+(error instanceof Error?error.message:'Unknown error')); }
+      catch(error) {
+        if (!this.events.signal.aborted) this.report('Not saved / applied · '+(error instanceof Error?error.message:'Unknown error'));
+      }
       finally {
-        if (exclusive) { this.root.inert=false; this.busy=false; this.disable(false); }
-        this.render();
+        if (exclusive && !this.events.signal.aborted) { this.root.inert=false; this.busy=false; this.disable(false); this.render(); }
       }
     });
   }
@@ -121,39 +168,97 @@ export class PanelProfiles {
     if (this.timer!==undefined) clearTimeout(this.timer);
     this.timer=setTimeout(()=>{
       this.timer=undefined;
-      if (this.busy || this.events.signal.aborted) return;
-      this.enqueue(async()=>{
-        await this.settled();
-        const settings=this.capture(), serialized=JSON.stringify(settings);
-        if (serialized===this.last) return;
-        this.last=serialized; this.history.change(settings); this.render(); await this.persist();
-      },false);
+      this.autosave();
     },120);
+  }
+  private autosave(checkOnly = false): void {
+    if (this.busy || this.events.signal.aborted) return;
+    if (this.automaticPending) {
+      if (!checkOnly) this.automaticRequested = true;
+      return;
+    }
+    this.automaticPending = true;
+    this.enqueue(async () => {
+      try {
+        await this.settled();
+        if (this.events.signal.aborted) return;
+        const settings = this.checkedCapture();
+        if (checkOnly && !this.issues) return;
+        const serialized = JSON.stringify(settings);
+        const newIssue = !!this.issues && this.issues !== this.savedIssues;
+        if (serialized === this.last && !newIssue) return;
+        if (this.issues) this.history.reset(settings);
+        else this.history.change(settings);
+        this.render();
+        const message = this.usingPreviousSnapshot ? 'Saved previous valid settings to temp'
+          : this.issues ? 'Saved valid settings to temp' : 'Autosaved to temp';
+        if (await this.persist(false, message)) {
+          this.last = serialized;
+          this.savedIssues = this.issues;
+        }
+      } finally {
+        this.automaticPending = false;
+        if (this.automaticRequested) {
+          this.automaticRequested = false;
+          this.autosave();
+        }
+      }
+    }, false);
   }
   async initialize(): Promise<void> {
     this.root.inert = true;
     try {
       const text=await this.storage.read();
+      if (this.events.signal.aborted) return;
+      let recoveredIssues = '';
       if (text!==null) {
-        try { this.history=new ProfileHistory(parseProfiles(text,this.valid)); }
+        try {
+          this.history = new ProfileHistory(parseProfiles(text,
+            (value): value is PanelSettings => this.valid(value) && !sanitizePanelSnapshot(value).issues.length,
+            this.recover));
+        }
         catch(error) { this.protectedRead=true; throw error; }
+        recoveredIssues = this.issues;
       }
       const initial=this.history.data.temp ?? this.history.data.profiles.at(-1);
       if(initial) {
         await this.apply(initial.settings);
-        this.history.loaded(initial.name,this.capture());
+        if (this.events.signal.aborted) return;
+        this.history.loaded(initial.name,this.checkedCapture());
       }
-      this.report('Ready');
-    } catch(error) { this.report('Not restored · '+(error instanceof Error?error.message:'Storage error')); }
-    this.last=JSON.stringify(this.capture()); this.root.inert=false; this.busy=false; this.disable(false); this.render();
+      if (recoveredIssues) {
+        this.issues = recoveredIssues;
+        await this.persist(false, 'Saved repaired profiles');
+      } else this.report('Ready');
+    } catch(error) {
+      if (!this.events.signal.aborted) this.report('Not restored · '+(error instanceof Error?error.message:'Storage error'));
+    }
+    if (this.events.signal.aborted) return;
+    this.root.inert=false; this.busy=false; this.disable(false); this.render();
+    this.integrityTimer = setInterval(() => {
+      if (!document.hidden) this.autosave(true);
+    }, 1000);
     const options={signal:this.events.signal};
     const save = this.buttons[0]!, reset=this.buttons[1]!;
     save.addEventListener('click',()=>this.enqueue(async()=>{
       await this.settled();
-      const settings=this.capture();
-      if (JSON.stringify(settings)!==this.last) this.history.change(settings);
+      if (this.events.signal.aborted) return;
+      const settings=this.checkedCapture();
+      const serialized = JSON.stringify(settings);
+      if (this.usingPreviousSnapshot) {
+        this.history.reset(settings);
+        if (await this.persist(false, 'Saved previous valid settings to temp')) {
+          this.last = serialized;
+          this.savedIssues = this.issues;
+        }
+        return;
+      }
+      if (serialized !== this.last) this.history.change(settings);
       const name = this.history.save(settings.runtime.environment,settings);
-      this.last=JSON.stringify(settings); await this.persist(true);
+      await this.persist(true);
+      if (this.events.signal.aborted) return;
+      this.last = serialized;
+      this.savedIssues = this.issues;
       try {
         const debug = this.viewer.capture3DDebug(settings.runtime);
         downloadDebugJson(name, JSON.stringify({ version: 1, profile: name, capturedAt: new Date().toISOString(), ...debug }, null, 2));
@@ -164,17 +269,23 @@ export class PanelProfiles {
       }
     }),options);
     reset.addEventListener('click',()=>this.enqueue(async()=>{
-      await this.apply(this.defaults,true); this.history.reset(this.capture()); await this.persist(true);
+      await this.apply(this.defaults,true);
+      if (this.events.signal.aborted) return;
+      this.history.reset(this.checkedCapture());
+      await this.persist(true);
     }),options);
     this.select.addEventListener('change',()=>{
       const name=this.select.value;
       this.enqueue(async()=>{
         await this.settled();
-        const settings=this.history.select(name,this.capture());
+        if (this.events.signal.aborted) return;
+        const settings=this.history.select(name,this.checkedCapture());
         let failure: unknown;
         try { await this.persist(); } catch(error) { failure=error; }
+        if (this.events.signal.aborted) return;
         await this.apply(settings);
-        this.history.loaded(name, this.capture());
+        if (this.events.signal.aborted) return;
+        this.history.loaded(name, this.checkedCapture());
         if (failure) throw failure;
       });
     },options);
@@ -194,5 +305,9 @@ export class PanelProfiles {
       }, {...options, capture: true, passive: true});
     }
   }
-  dispose(): void { if(this.timer!==undefined)clearTimeout(this.timer); this.events.abort(); }
+  dispose(): void {
+    if (this.timer !== undefined) clearTimeout(this.timer);
+    if (this.integrityTimer !== undefined) clearInterval(this.integrityTimer);
+    this.events.abort();
+  }
 }

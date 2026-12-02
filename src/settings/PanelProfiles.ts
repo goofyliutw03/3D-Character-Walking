@@ -3,11 +3,18 @@ import { isEnvironmentId, type EnvironmentId } from '../scene/EnvironmentId.ts';
 export interface ProfileBlock<T> { name: string; createdAt: number; settings: T }
 export interface ProfileData<T> { version: 1; temp: ProfileBlock<T> | null; profiles: ProfileBlock<T>[]; next: Record<string, number> }
 const clone = <T>(value: T): T => structuredClone(value);
-export function parseProfiles<T>(text: string, valid: (value: unknown) => value is T): ProfileData<T> {
+export function parseProfiles<T>(text: string, valid: (value: unknown) => value is T, recover?: (value: unknown) => T | undefined): ProfileData<T> {
   const value: unknown = JSON.parse(text);
   if (!value || typeof value !== 'object') throw Error('Invalid profile JSON');
   const data = value as ProfileData<unknown>;
-  const block = (b: ProfileBlock<unknown>): boolean => !!b && typeof b.name === 'string' && b.name.length <= 100 && Number.isSafeInteger(b.createdAt) && b.createdAt >= 0 && valid(b.settings);
+  const block = (b: ProfileBlock<unknown>): boolean => {
+    if (!b || typeof b.name !== 'string' || b.name.length > 100 || !Number.isSafeInteger(b.createdAt) || b.createdAt < 0) return false;
+    if (valid(b.settings)) return true;
+    const recovered = recover?.(b.settings);
+    if (recovered === undefined) return false;
+    b.settings = recovered;
+    return true;
+  };
   if (data.version !== 1 || !Array.isArray(data.profiles) || data.profiles.length > 10 ||
       !data.profiles.every(b => block(b) && /\d{2}$/.test(b.name) && isEnvironmentId(b.name.slice(0, -2))) ||
       new Set(data.profiles.map(b => b.name)).size !== data.profiles.length ||

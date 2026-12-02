@@ -169,8 +169,9 @@ export class CameraController {
       const previous = Math.min(state.elapsed / 0.8, 1);
       state.elapsed += dt;
       const t = immediate ? 1 : Math.min(state.elapsed / 0.8, 1);
-      const ease = (value: number): number => value * value * (3 - 2 * value);
-      const amount = previous === 1 ? 1 : (ease(t) - ease(previous)) / (1 - ease(previous));
+      // Factor the remaining smoothstep progress to avoid subtracting a value rounded to 1.
+      const remainingRatio = previous === 1 ? 0 : (1 - t) / (1 - previous);
+      const amount = 1 - remainingRatio ** 2 * (1 + 2 * t) / (1 + 2 * previous);
       // Translate the live orbit frame, preserving user rotation, zoom and damping.
       const shift = new Vector3(subject.x, subject.y + subject.height * 0.65, subject.z).sub(this.orbit.target).multiplyScalar(amount);
       this.camera.position.add(shift); this.orbit.target.add(shift);

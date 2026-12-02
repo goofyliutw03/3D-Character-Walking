@@ -582,12 +582,13 @@ export class ViewerApp {
   getPanelSettings(): ViewerSettings {
     this.sceneSettings[this.environmentId] = this.captureSceneSettings();
     this.sceneDefaults[this.environmentId] ??= structuredClone(this.sceneSettings[this.environmentId]!);
+    const cameraPose = {
+      position: this.desiredCamera.position.toArray(), target: this.controls.target.toArray(),
+      yaw: this.autoRun.yaw, pitch: this.autoRun.pitch, zoom: this.autoRun.zoom,
+    };
     return structuredClone({ environment: this.environmentId, scenes: this.sceneSettings,
       variant: this.variant, camera: this.cameras.view, following: this.cameras.following,
-      cameraPose: {
-        position: this.desiredCamera.position.toArray(), target: this.controls.target.toArray(),
-        yaw: this.autoRun.yaw, pitch: this.autoRun.pitch, zoom: this.autoRun.zoom,
-      },
+      cameraPose,
       obstruction: this.obstruction.mode, groundPenetration: this.groundPenetration,
       sensitivity: this.autoRun.lookSensitivity, mouseSensitivity: this.mouseGain, walkSpeed: this.movement.walkSpeed,
       expression: this.getExpression(), traffic: this.traffic.snapshot.settings, particles: this.particles.settings,

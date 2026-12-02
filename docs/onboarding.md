@@ -10,6 +10,8 @@
 
 ## 環境與操作
 
+第一次接手可先讀 [專案建立指南](project-setup-guide.md)，從名詞與任務表查到每一步的輸入、產物和完成判準。
+
 需要 Node.js 22.12+（建議 24 LTS）及 pnpm 11.25.0；依 pnpm-lock.yaml 安裝，不任意升級依賴。在專案根目錄執行：
 
 ```powershell

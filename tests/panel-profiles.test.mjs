@@ -24,7 +24,166 @@ test('storage fallback, refusal and serialized writes',async()=>{
  await assert.rejects(denied.read());await assert.rejects(denied.write('{}'));
 });
 import { validViewerSettings } from '../src/settings/validateViewerSettings.ts';
+import { sanitizePanelSnapshot } from '../src/settings/sanitizePanelSnapshot.ts';
+import { PanelProfiles } from '../src/ui/PanelProfiles.ts';
 const citySettings=()=>({environment:'city',scenes:{city:{time:'day',solar:{enabled:false,hour:12,season:'spring',latitude:25},lights:[],headlamp:null}},variant:'man',camera:'overview',following:false,obstruction:'zoom',groundPenetration:true,sensitivity:{thirdHorizontal:1,thirdVertical:1,firstHorizontal:1,firstVertical:1},walkSpeed:1.8,expression:{emotion:'none',speech:''},traffic:{enabled:false,paused:false,npcCount:6,vehicleCount:4,lod:true},particles:{color:'#66ddff',speed:8,size:.14,lifetime:3,maxCount:32,lightEnabled:true,lightColor:'#66ddff',lightIntensity:20,lightRadius:5,lightDecay:2},water:{enabled:true,paused:false,waveStrength:1,flowSpeed:1,quality:'standard'},waterLens:true,shadows:true,lamps:[2],lampDetection:{enabled:false,radius:10},inspector:{enabled:false,pattern:'',ranges:'',uncheckedPaths:[],expandedPaths:{}}});
+test('legacy profiles recover an all-null camera pose while keeping the other settings', () => {
+  const history = new ProfileHistory();
+  const clean = citySettings();
+  const broken = { ...clean, cameraPose: { position: [null, null, null], target: [null, null, null], yaw: 0, pitch: 0, zoom: 1 } };
+  history.change(broken);
+  history.save('city', broken);
+  const text = JSON.stringify(history.data);
+  const recoverViewerSettings = runtime => {
+    const repaired = sanitizePanelSnapshot({ runtime }).value.runtime;
+    return validViewerSettings(repaired) ? repaired : undefined;
+  };
+  assert.throws(() => parseProfiles(text, validViewerSettings));
+  const recovered = parseProfiles(text, validViewerSettings, recoverViewerSettings);
+  assert.deepEqual(recovered.profiles[0].settings, clean);
+  assert.deepEqual(recovered.temp.settings, clean);
+  assert.equal(recoverViewerSettings({ ...broken, walkSpeed: -1 }), undefined);
+});
+test('panel snapshot reports nested invalid values and saves recoverable edits', () => {
+  const previous = {
+    runtime: citySettings(),
+    fields: { 'walk-speed': '1.8', 'object-pattern': '' },
+    layout: { width: 300, collapsed: false, open: { camera: true } },
+  };
+  const current = structuredClone(previous);
+  current.runtime.cameraPose = { position: [NaN, 1, 2], target: [0, 0, 0], yaw: 0, pitch: 0, zoom: 1 };
+  current.runtime.scenes.city.solar.hour = Infinity;
+  current.runtime.lamps = [null];
+  current.runtime.walkSpeed = 2;
+  current.fields['walk-speed'] = '2';
+  current.fields['object-pattern'] = null;
+  current.layout.open.camera = undefined;
+  const { value, issues } = sanitizePanelSnapshot(current, previous);
+  assert.deepEqual(issues, [
+    'runtime.scenes.city.solar.hour (Infinity)', 'runtime.lamps.0 (null)',
+    'runtime.cameraPose.position.0 (NaN)', 'fields.object-pattern (null)', 'layout.open.camera (undefined)',
+  ]);
+  assert.ok(validViewerSettings(value.runtime));
+  assert.equal(value.runtime.walkSpeed, 2);
+  assert.equal(value.fields['walk-speed'], '2');
+  assert.equal(value.runtime.scenes.city.headlamp, null);
+  assert.deepEqual(value.runtime.lamps, previous.runtime.lamps);
+  assert.deepEqual(value.layout.open, previous.layout.open);
+  assert.ok(!('cameraPose' in value.runtime));
+  assert.deepEqual(sanitizePanelSnapshot(JSON.parse(JSON.stringify(value))).issues, []);
+  assert.equal(current.fields['object-pattern'], null);
+});
+test('panel integrity check reports a fault and autosaves a valid temp without user input', async (t) => {
+  const status = { textContent: '' };
+  const root = {
+    querySelector: selector => selector === '#profile-status' ? status : {},
+    querySelectorAll: () => [],
+  };
+  const runtime = citySettings();
+  const viewer = { getPanelSettings: () => structuredClone(runtime) };
+  const panel = { getSettings: () => ({ width: 300, collapsed: false }) };
+  const profiles = new PanelProfiles(root, viewer, panel, () => {});
+  const writes = [];
+  profiles.storage = { mode: 'test', write: async text => { writes.push(JSON.parse(text)); } };
+  profiles.render = () => {};
+  profiles.busy = false;
+  t.mock.method(console, 'error', () => {});
+  try {
+    runtime.water.flowSpeed = NaN;
+    runtime.walkSpeed = 2.2;
+    profiles.autosave(true);
+    await profiles.queue;
+    assert.match(status.textContent, /Saved valid settings to temp.*runtime.water.flowSpeed \(NaN\)/);
+    assert.equal(writes.length, 1);
+    assert.equal(writes[0].temp.settings.runtime.walkSpeed, 2.2);
+    assert.equal(writes[0].temp.settings.runtime.water.flowSpeed, 1);
+    assert.ok(validViewerSettings(writes[0].temp.settings.runtime));
+    assert.deepEqual(writes[0].profiles, []);
+    profiles.autosave(true);
+    await profiles.queue;
+    assert.equal(writes.length, 1);
+  } finally {
+    profiles.dispose();
+  }
+});
+test('panel integrity check does not save another scene when the active scene has no valid snapshot', async (t) => {
+  const status = { textContent: '' };
+  const root = {
+    querySelector: selector => selector === '#profile-status' ? status : {},
+    querySelectorAll: () => [],
+  };
+  const runtime = citySettings();
+  const viewer = { getPanelSettings: () => structuredClone(runtime) };
+  const panel = { getSettings: () => ({ width: 300, collapsed: false }) };
+  const profiles = new PanelProfiles(root, viewer, panel, () => {});
+  const writes = [];
+  profiles.storage = { mode: 'test', write: async text => { writes.push(text); } };
+  profiles.busy = false;
+  t.mock.method(console, 'error', () => {});
+  try {
+    runtime.environment = 'cave';
+    runtime.walkSpeed = NaN;
+    profiles.autosave(true);
+    await profiles.queue;
+    assert.match(status.textContent, /no valid snapshot to save/);
+    assert.deepEqual(writes, []);
+  } finally {
+    profiles.dispose();
+  }
+});
+test('disposing while profiles load prevents initialization from starting the integrity timer', async () => {
+  const root = { querySelector: () => ({}), querySelectorAll: () => [] };
+  const viewer = { getPanelSettings: citySettings };
+  const panel = { getSettings: () => ({ width: 300, collapsed: false }) };
+  const profiles = new PanelProfiles(root, viewer, panel, () => {});
+  let finishRead;
+  profiles.storage = { mode: 'test', read: () => new Promise(resolve => { finishRead = resolve; }) };
+  const initializing = profiles.initialize();
+  profiles.dispose();
+  finishRead(null);
+  await initializing;
+  assert.equal(root.inert, true);
+  assert.equal(profiles.integrityTimer, undefined);
+});
+test('the integrity timer keeps a named profile selected after an explicit repaired save', async (t) => {
+  const save = new EventTarget();
+  const root = Object.assign(new EventTarget(), {
+    querySelector: selector => selector === '#panel-save' ? save : new EventTarget(),
+    querySelectorAll: () => [],
+  });
+  const documentStub = Object.assign(new EventTarget(), { querySelector: () => null });
+  const previousDocument = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  Object.defineProperty(globalThis, 'document', { value: documentStub, configurable: true });
+  t.after(() => {
+    if (previousDocument) Object.defineProperty(globalThis, 'document', previousDocument);
+    else delete globalThis.document;
+  });
+  const runtime = citySettings();
+  const viewer = {
+    getPanelSettings: () => structuredClone(runtime),
+    capture3DDebug: () => { throw Error('Debug capture unavailable in this test'); },
+  };
+  const panel = { getSettings: () => ({ width: 300, collapsed: false }) };
+  const profiles = new PanelProfiles(root, viewer, panel, () => {});
+  const writes = [];
+  profiles.storage = { mode: 'test', read: async () => null, write: async text => { writes.push(text); } };
+  profiles.render = () => {};
+  t.mock.method(console, 'error', () => {});
+  try {
+    await profiles.initialize();
+    runtime.walkSpeed = 2.2;
+    runtime.water.flowSpeed = NaN;
+    save.dispatchEvent(new Event('click'));
+    await profiles.queue;
+    assert.equal(profiles.history.selected, 'city00');
+    profiles.autosave(true);
+    await profiles.queue;
+    assert.equal(profiles.history.selected, 'city00');
+    assert.equal(writes.length, 1);
+  } finally {
+    profiles.dispose();
+  }
+});
 test('profile master mouse sensitivity is optional and bounded independently of per-axis settings',()=>{
  assert.equal(validViewerSettings(citySettings()),true);
  for(const value of [.5,1.5,2]) assert.equal(validViewerSettings({...citySettings(),mouseSensitivity:value}),true);
