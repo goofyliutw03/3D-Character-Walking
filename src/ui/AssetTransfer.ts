@@ -88,7 +88,8 @@ interface BuiltIn {
   id: string;
   name: string;
   path: string;
-  credits?: string;
+  credits: string;
+  license: 'CC0-1.0' | 'MIT';
   headVariant?: string;
   author: string;
   metadata: Record<string, unknown>;
@@ -96,11 +97,11 @@ interface BuiltIn {
 const builtIns: Record<AssetKind, BuiltIn[]> = {
   scenes: [{
     id: 'city-buildings', name: '城市建築（可編輯部件）', path: 'assets/city/buildings.glb',
-    credits: 'assets/city/ATTRIBUTION.md', author: '3D Character Walk Viewer project',
+    credits: 'assets/city/ATTRIBUTION.md', license: 'CC0-1.0', author: '3D Character Walk Viewer project',
     metadata: { metersPerUnit: 1, spawn: [0, 0, 0], collisionProxies: [], capabilities: ['editable-components'] },
   }],
   characters: Object.entries(assetCatalog).map(([id, asset]) => ({
-    id, name: asset.label, path: asset.url.slice(1), credits: 'assets/characters/ATTRIBUTION.md', author: 'Quaternius',
+    id, name: asset.label, path: asset.url.slice(1), credits: 'assets/characters/ATTRIBUTION.md', license: 'CC0-1.0', author: 'Quaternius',
     metadata: { rig: 'quaternius', height: asset.height, eyeHeight: asset.eyeHeight, footOffset: 0, clips: asset.clips },
   })),
   accessories: [
@@ -108,7 +109,8 @@ const builtIns: Record<AssetKind, BuiltIn[]> = {
     { id: 'moon-court-head', name: '墨青月庭頭件', headVariant: 'moon-court', rig: 'elf', mount: 'Mount · Head' },
     { id: 'workshop-head', name: '琥珀工坊頭件', headVariant: 'workshop-gear', rig: 'stick-figure', mount: 'head' },
   ].map(({ rig, mount, ...item }) => ({
-    ...item, author: '3D Character Walk Viewer project',
+    ...item, author: '3D Character Walk Viewer contributors',
+    credits: 'assets/dressing-room/HEADPIECE-LICENSE.md', license: 'MIT' as const,
     path: 'assets/dressing-room/' + (rig === 'elf' ? 'elf-wardrobe.glb' : 'workshop-wardrobe.glb'),
     metadata: { type: 'wearable', mount, compatibleRigs: [rig], position: [0, 0, 0], rotation: [0, 0, 0] },
   })),
@@ -248,7 +250,7 @@ export function bindAssetTransfer(root: HTMLElement, signal: AbortSignal): void 
     note('讀取內建素材中…');
     try {
       const manifest = draft(item.id, item.name);
-      const [sourceModel, credits] = await Promise.all([builtInBytes(item.path), item.credits ? builtInBytes(item.credits) : undefined]);
+      const [sourceModel, credits] = await Promise.all([builtInBytes(item.path), builtInBytes(item.credits)]);
       verifyGlb(sourceModel);
       const bytes = item.headVariant
         ? await (await import('./DressingAssetExport.ts')).exportDressingHead(sourceModel, item.headVariant)
@@ -256,16 +258,12 @@ export function bindAssetTransfer(root: HTMLElement, signal: AbortSignal): void 
       if (item.headVariant) verifyGlb(bytes);
       manifest.metadata = item.metadata;
       manifest.source = { version: 'viewer-built-in-v1', author: item.author,
-        license: credits ? 'CC0-1.0' : '', location: item.credits ?? item.path, licenseVerified: Boolean(credits) };
+        license: item.license, location: item.credits, licenseVerified: true };
       manifest.files = [{ name: 'model.glb', role: 'glb', sha256: await sha256(bytes) }];
-      const contents: Assets['contents'] = { 'model.glb': bytes };
-      if (credits) {
-        contents['attribution.md'] = credits;
-        manifest.files.push({ name: 'attribution.md', role: 'license', sha256: await sha256(credits) });
-      }
-      if (token === request) adopt({ manifest, contents, model: bytes }, credits
-        ? '已載入內建素材，可預覽或匯出。'
-        : '已載入內建頭件。可預覽，匯出前請填寫並核對授權。');
+      const licenseFile = item.license === 'MIT' ? 'headpiece-license.md' : 'attribution.md';
+      const contents: Assets['contents'] = { 'model.glb': bytes, [licenseFile]: credits };
+      manifest.files.push({ name: licenseFile, role: 'license', sha256: await sha256(credits) });
+      if (token === request) adopt({ manifest, contents, model: bytes }, '已載入內建素材，可預覽或匯出。');
     } catch (cause) {
       if (token === request) error(cause);
     }
