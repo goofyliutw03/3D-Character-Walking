@@ -110,3 +110,39 @@ test('cave fixtures redraw their lit sites on load and meet the per-kind minimum
     second.dispose();
   }
 });
+
+test('scene controls only synchronize the latest live switch', async t => {
+  const { SceneControls } = await import('../src/ui/SceneControls.ts');
+  const select = Object.assign(new EventTarget(), { value: 'cave' });
+  const status = { textContent: '' };
+  const abort = new AbortController();
+  const cave = Promise.withResolvers();
+  const flight = Promise.withResolvers();
+  const selections = { cave, flight };
+  const viewer = { selectEnvironment: id => selections[id].promise };
+  const changed = t.mock.fn();
+  const controls = new SceneControls(viewer, select, status, {}, {}, {}, abort.signal, { changed });
+  const sync = t.mock.method(controls, 'sync', () => {});
+
+  select.dispatchEvent(new Event('change'));
+  const first = controls.settled();
+  select.value = 'flight';
+  select.dispatchEvent(new Event('change'));
+  const last = controls.settled();
+  cave.resolve(true);
+  await first;
+  assert.equal(sync.mock.callCount(), 0);
+  flight.resolve(false);
+  await last;
+  assert.deepEqual(sync.mock.calls.map(call => call.arguments), [[false]]);
+  assert.equal(changed.mock.callCount(), 1);
+
+  selections.cave = Promise.withResolvers();
+  select.value = 'cave';
+  select.dispatchEvent(new Event('change'));
+  abort.abort();
+  selections.cave.resolve(true);
+  await controls.settled();
+  assert.equal(sync.mock.callCount(), 1);
+  assert.equal(changed.mock.callCount(), 1);
+});

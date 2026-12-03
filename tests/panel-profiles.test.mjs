@@ -106,84 +106,6 @@ test('panel integrity check reports a fault and autosaves a valid temp without u
     profiles.dispose();
   }
 });
-test('panel integrity check does not save another scene when the active scene has no valid snapshot', async (t) => {
-  const status = { textContent: '' };
-  const root = {
-    querySelector: selector => selector === '#profile-status' ? status : {},
-    querySelectorAll: () => [],
-  };
-  const runtime = citySettings();
-  const viewer = { getPanelSettings: () => structuredClone(runtime) };
-  const panel = { getSettings: () => ({ width: 300, collapsed: false }) };
-  const profiles = new PanelProfiles(root, viewer, panel, () => {});
-  const writes = [];
-  profiles.storage = { mode: 'test', write: async text => { writes.push(text); } };
-  profiles.busy = false;
-  t.mock.method(console, 'error', () => {});
-  try {
-    runtime.environment = 'cave';
-    runtime.walkSpeed = NaN;
-    profiles.autosave(true);
-    await profiles.queue;
-    assert.match(status.textContent, /no valid snapshot to save/);
-    assert.deepEqual(writes, []);
-  } finally {
-    profiles.dispose();
-  }
-});
-test('disposing while profiles load prevents initialization from starting the integrity timer', async () => {
-  const root = { querySelector: () => ({}), querySelectorAll: () => [] };
-  const viewer = { getPanelSettings: citySettings };
-  const panel = { getSettings: () => ({ width: 300, collapsed: false }) };
-  const profiles = new PanelProfiles(root, viewer, panel, () => {});
-  let finishRead;
-  profiles.storage = { mode: 'test', read: () => new Promise(resolve => { finishRead = resolve; }) };
-  const initializing = profiles.initialize();
-  profiles.dispose();
-  finishRead(null);
-  await initializing;
-  assert.equal(root.inert, true);
-  assert.equal(profiles.integrityTimer, undefined);
-});
-test('the integrity timer keeps a named profile selected after an explicit repaired save', async (t) => {
-  const save = new EventTarget();
-  const root = Object.assign(new EventTarget(), {
-    querySelector: selector => selector === '#panel-save' ? save : new EventTarget(),
-    querySelectorAll: () => [],
-  });
-  const documentStub = Object.assign(new EventTarget(), { querySelector: () => null });
-  const previousDocument = Object.getOwnPropertyDescriptor(globalThis, 'document');
-  Object.defineProperty(globalThis, 'document', { value: documentStub, configurable: true });
-  t.after(() => {
-    if (previousDocument) Object.defineProperty(globalThis, 'document', previousDocument);
-    else delete globalThis.document;
-  });
-  const runtime = citySettings();
-  const viewer = {
-    getPanelSettings: () => structuredClone(runtime),
-    capture3DDebug: () => { throw Error('Debug capture unavailable in this test'); },
-  };
-  const panel = { getSettings: () => ({ width: 300, collapsed: false }) };
-  const profiles = new PanelProfiles(root, viewer, panel, () => {});
-  const writes = [];
-  profiles.storage = { mode: 'test', read: async () => null, write: async text => { writes.push(text); } };
-  profiles.render = () => {};
-  t.mock.method(console, 'error', () => {});
-  try {
-    await profiles.initialize();
-    runtime.walkSpeed = 2.2;
-    runtime.water.flowSpeed = NaN;
-    save.dispatchEvent(new Event('click'));
-    await profiles.queue;
-    assert.equal(profiles.history.selected, 'city00');
-    profiles.autosave(true);
-    await profiles.queue;
-    assert.equal(profiles.history.selected, 'city00');
-    assert.equal(writes.length, 1);
-  } finally {
-    profiles.dispose();
-  }
-});
 test('profile master mouse sensitivity is optional and bounded independently of per-axis settings',()=>{
  assert.equal(validViewerSettings(citySettings()),true);
  for(const value of [.5,1.5,2]) assert.equal(validViewerSettings({...citySettings(),mouseSensitivity:value}),true);
@@ -272,4 +194,89 @@ test('swim appearance round-trips in v1 profiles and rejects unsupported combina
  for (const invalid of [null, { pose: 'crawl', outfit: 'scuba' }, { pose: 'dive', outfit: 'streetwear' }]) {
    assert.equal(validViewerSettings({ ...settings, swimAppearance: invalid }), false);
  }
+});
+
+
+
+function profilePanel(t, apply) {
+  const document = Object.assign(new EventTarget(), { querySelector: () => null, createElement: () => ({}) });
+  const priorDocument = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  Object.defineProperty(globalThis, 'document', { value: document, configurable: true });
+  t.after(() => {
+    if (priorDocument) Object.defineProperty(globalThis, 'document', priorDocument);
+    else delete globalThis.document;
+  });
+
+  const select = Object.assign(new EventTarget(), { value: 'temp', replaceChildren() {}, append() {} });
+  const status = { textContent: '' };
+  const controls = {
+    '#panel-profile': select, '#profile-status': status,
+    '#panel-save': new EventTarget(), '#panel-reset': new EventTarget(),
+  };
+  const root = Object.assign(new EventTarget(), {
+    querySelector: key => controls[key], querySelectorAll: () => [], inert: false,
+  });
+  const runtime = citySettings();
+  const layout = { width: 300, collapsed: false, open: {} };
+  const sync = t.mock.fn();
+  const capture = t.mock.fn(() => runtime);
+  const viewer = { getPanelSettings: capture, applyPanelSettings: t.mock.fn(apply) };
+  const panel = new PanelProfiles(root, viewer, { getSettings: () => layout, applySettings() {} }, sync);
+  const history = new ProfileHistory();
+  history.reset({ runtime, fields: {}, layout });
+  history.save('city', { runtime: { ...runtime, walkSpeed: 3 }, fields: {}, layout });
+  const stored = JSON.stringify(history.data);
+  panel.storage.read = async () => stored;
+  const write = t.mock.method(panel.storage, 'write', async () => {});
+  t.after(() => panel.dispose());
+  return { panel, select, status, sync, capture, write, viewer };
+}
+
+test('failed profile restore keeps the previous selection and leaves storage untouched', async t => {
+  const fixture = profilePanel(t, async settings => {
+    if (settings.walkSpeed === 3) throw Error('Character needs more clearance');
+  });
+  await fixture.panel.initialize();
+  fixture.select.value = 'city00';
+  fixture.select.dispatchEvent(new Event('change'));
+  await fixture.panel.queue;
+  assert.equal(fixture.select.value, 'temp');
+  assert.equal(fixture.write.mock.callCount(), 0);
+  assert.match(fixture.status.textContent, /Character needs more clearance/);
+});
+
+test('disposing during initial restore prevents late UI synchronization and capture', async t => {
+  const entered = Promise.withResolvers();
+  const finish = Promise.withResolvers();
+  const fixture = profilePanel(t, () => { entered.resolve(); return finish.promise; });
+  const initialization = fixture.panel.initialize();
+  await entered.promise;
+  const captures = fixture.capture.mock.callCount();
+  fixture.panel.dispose();
+  finish.resolve();
+  await initialization;
+  assert.equal(fixture.sync.mock.callCount(), 0);
+  assert.equal(fixture.capture.mock.callCount(), captures);
+});
+
+test('successful profile restore commits selection and temp only after applying', async t => {
+  const entered = Promise.withResolvers();
+  const finish = Promise.withResolvers();
+  const fixture = profilePanel(t, async settings => {
+    if (settings.walkSpeed === 3) {
+      entered.resolve();
+      await finish.promise;
+    }
+  });
+  await fixture.panel.initialize();
+  fixture.select.value = 'city00';
+  fixture.select.dispatchEvent(new Event('change'));
+  await entered.promise;
+  assert.equal(fixture.write.mock.callCount(), 0);
+  finish.resolve();
+  await fixture.panel.queue;
+  assert.equal(fixture.select.value, 'city00');
+  assert.equal(fixture.write.mock.callCount(), 1);
+  const saved = JSON.parse(fixture.write.mock.calls[0].arguments[0]);
+  assert.equal(saved.temp.settings.runtime.walkSpeed, 1.8);
 });

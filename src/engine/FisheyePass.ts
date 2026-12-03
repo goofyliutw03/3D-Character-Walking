@@ -40,12 +40,13 @@ export class FisheyePass {
     });
     this.output.add(new Mesh(this.geometry, this.material));
   }
-  resize(width: number, height: number, pixelRatio: number): void {
+  resize(width: number, height: number, pixelRatio: number, scale = 1): void {
     const safeWidth = Math.max(width, 1);
     const safeHeight = Math.max(height, 1);
-    const size = Math.max(1536, Math.min(2048, Math.round(Math.max(safeWidth, safeHeight) * pixelRatio * 2)));
-    this.width = Math.max(1, Math.round(safeWidth * pixelRatio));
-    this.height = Math.max(1, Math.round(safeHeight * pixelRatio));
+    const baseSize = Math.max(1536, Math.min(2048, Math.round(Math.max(safeWidth, safeHeight) * pixelRatio * 2)));
+    const size = Math.round(baseSize * scale);
+    this.width = Math.max(1, Math.round(safeWidth * pixelRatio * scale));
+    this.height = Math.max(1, Math.round(safeHeight * pixelRatio * scale));
     this.perspective?.setSize(this.width, this.height);
     this.target.setSize(size, size);
     this.material.uniforms.aspect!.value = safeWidth / safeHeight;

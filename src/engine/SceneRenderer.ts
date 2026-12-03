@@ -11,6 +11,7 @@ export class SceneRenderer {
   readonly renderer: WebGLRenderer;
   private readonly observer: ResizeObserver;
   private fisheye: FisheyePass | undefined;
+  private resolutionScale = 1;
   private xray: CharacterXrayPass | undefined;
   private halfFloatTargets: boolean | undefined;
   private width = 1;
@@ -18,7 +19,7 @@ export class SceneRenderer {
   constructor(private readonly container: HTMLElement, private readonly camera: PerspectiveCamera) {
     this.renderer = new WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
     this.renderer.info.autoReset = false;
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2) * this.resolutionScale);
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = PCFShadowMap;
     this.renderer.toneMapping = ACESFilmicToneMapping;
@@ -36,9 +37,15 @@ export class SceneRenderer {
     this.width = width; this.height = height;
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2) * this.resolutionScale);
     this.renderer.setSize(width, height);
-    this.fisheye?.resize(width, height, this.renderer.getPixelRatio());
+    this.fisheye?.resize(width, height, Math.min(window.devicePixelRatio, 2), this.resolutionScale);
+  }
+  setReducedResolution(reduced: boolean): void {
+    const scale = reduced ? .75 : 1;
+    if (this.resolutionScale === scale) return;
+    this.resolutionScale = scale;
+    this.resize();
   }
   async prepareEnvironmentShaders(environment: Object3D, scene: Scene): Promise<void> {
     if (!this.renderer.extensions.has('KHR_parallel_shader_compile') || this.renderer.getContext().isContextLost()) return;
@@ -74,7 +81,7 @@ export class SceneRenderer {
     if (!fisheye) { this.fisheye?.finishBlend(); capture(this.camera); this.waterLens.render(this.renderer); return; }
     if (!this.fisheye) {
       this.fisheye = new FisheyePass(this.supportsHalfFloatTargets());
-      this.fisheye.resize(this.width, this.height, this.renderer.getPixelRatio());
+      this.fisheye.resize(this.width, this.height, Math.min(window.devicePixelRatio, 2), this.resolutionScale);
     }
     this.fisheye.render(this.renderer, scene, this.camera, capture, Number(fisheye));
     this.waterLens.render(this.renderer, Number(fisheye) >= .5);

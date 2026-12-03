@@ -49,6 +49,7 @@ export class PanelProfiles {
   private usingPreviousSnapshot = false;
   private message = '';
   private readonly lastValid = new Map<ViewerSettings['environment'], PanelSettings>();
+  private lastKnownGood: PanelSettings | undefined;
   constructor(private readonly root: HTMLElement, private readonly viewer: ViewerApp,
     private readonly panel: ControlPanel, private readonly sync: (settings: ViewerSettings) => void,
     private readonly settled: () => Promise<void> = () => Promise.resolve()) {
@@ -70,13 +71,14 @@ export class PanelProfiles {
     return { runtime: this.viewer.getPanelSettings(), fields,
       layout: { ...this.panel.getSettings(), open: Object.fromEntries(this.details().map(el=>[el.id,el.open])) } };
   }
-  downloadFpsSnapshot(boundary: FpsBoundary): void {
+  downloadFpsSnapshot(boundary: FpsBoundary, viewport: HTMLElement): void {
     const panel = this.capture();
     const capturedAt = new Date().toISOString();
     const debug = this.viewer.capture3DDebug(panel.runtime);
     const timestamp = capturedAt.replace(/[:.]/g, '-');
     downloadDebugJson(`fps-${boundary.from}-to-${boundary.to}-${timestamp}`,
-      JSON.stringify({ version: 1, capturedAt, performance: boundary, panel, ...debug }, null, 2));
+      JSON.stringify({ version: 1, capturedAt, performance: boundary, panel, ...debug,
+        viewport: { floating: viewport.hasAttribute('data-floating'), width: viewport.clientWidth, height: viewport.clientHeight } }, null, 2));
   }
   private valid = (value: unknown): value is PanelSettings => {
     if (!value || typeof value !== 'object') return false;
@@ -93,6 +95,7 @@ export class PanelProfiles {
   };
   private disable(value: boolean): void { this.select.disabled=value; this.buttons.forEach(b=>b.disabled=value); }
   private report(message = this.message): void {
+    if (this.events.signal.aborted) return;
     this.message = message;
     const status = [this.storage.mode, message, this.issues].filter(Boolean).join(' · ');
     if (this.status.textContent !== status) this.status.textContent = status;
@@ -110,16 +113,19 @@ export class PanelProfiles {
   private checkedCapture(): PanelSettings {
     const raw = this.capture();
     const previous = this.lastValid.get(raw.runtime?.environment);
-    const { value, issues } = sanitizePanelSnapshot(raw, previous);
+    const latest = previous ?? this.defaults;
+    const { value, issues } = sanitizePanelSnapshot(raw, latest);
     this.reportIssues(issues);
     if (this.valid(value) && (issues.length === 0 || sanitizePanelSnapshot(value).issues.length === 0)) {
       this.usingPreviousSnapshot = false;
       this.lastValid.set(value.runtime.environment, value);
+      this.lastKnownGood = value;
       return value;
     }
-    if (issues.length && previous) {
+    const fallback = previous ?? this.lastKnownGood;
+    if (issues.length && fallback) {
       this.usingPreviousSnapshot = true;
-      return previous;
+      return fallback;
     }
     throw Error('Invalid panel settings; no valid snapshot to save');
   }
@@ -132,12 +138,22 @@ export class PanelProfiles {
   }
   private async persist(explicit = false, message = 'Saved'): Promise<boolean> {
     if (this.protectedRead && !explicit) { this.report('Not saved · damaged file kept; Save or Panel.Reset to replace'); return false; }
+    if (this.events.signal.aborted) return false;
     await this.storage.write(JSON.stringify(this.history.data, null, 2));
+    if (this.events.signal.aborted) return false;
     this.protectedRead=false; this.report(message); return true;
   }
   private async apply(settings: PanelSettings, reset = false): Promise<void> {
-    await this.viewer.applyPanelSettings(settings.runtime, reset);
-    if (this.events.signal.aborted) return;
+    const signal = this.events.signal;
+    try {
+      await this.viewer.applyPanelSettings(settings.runtime, reset, signal);
+    } catch (error) {
+      if (!signal.aborted) this.sync(this.viewer.getPanelSettings());
+      throw error;
+    }
+    if (signal.aborted) return;
+    const autoLowerResolution = this.root.querySelector<HTMLInputElement>('#auto-lower-resolution');
+    if (autoLowerResolution) autoLowerResolution.checked = settings.fields['auto-lower-resolution'] !== false;
     this.sync(settings.runtime);
     for (const el of this.fields()) {
       // Applied settings are synchronized from the viewer; these fields also hold unapplied edits.
@@ -155,11 +171,11 @@ export class PanelProfiles {
       if (this.events.signal.aborted) return;
       if (exclusive) { this.busy=true; this.disable(true); this.root.inert=true; }
       try { await operation(); }
-      catch(error) {
-        if (!this.events.signal.aborted) this.report('Not saved / applied · '+(error instanceof Error?error.message:'Unknown error'));
-      }
+      catch(error) { this.report('Not saved / applied · '+(error instanceof Error?error.message:'Unknown error')); }
       finally {
-        if (exclusive && !this.events.signal.aborted) { this.root.inert=false; this.busy=false; this.disable(false); this.render(); }
+        if (exclusive && !this.events.signal.aborted) {
+          this.root.inert=false; this.busy=false; this.disable(false); this.render();
+        }
       }
     });
   }
@@ -230,9 +246,7 @@ export class PanelProfiles {
         this.issues = recoveredIssues;
         await this.persist(false, 'Saved repaired profiles');
       } else this.report('Ready');
-    } catch(error) {
-      if (!this.events.signal.aborted) this.report('Not restored · '+(error instanceof Error?error.message:'Storage error'));
-    }
+    } catch(error) { this.report('Not restored · '+(error instanceof Error?error.message:'Storage error')); }
     if (this.events.signal.aborted) return;
     this.root.inert=false; this.busy=false; this.disable(false); this.render();
     this.integrityTimer = setInterval(() => {
@@ -244,21 +258,15 @@ export class PanelProfiles {
       await this.settled();
       if (this.events.signal.aborted) return;
       const settings=this.checkedCapture();
-      const serialized = JSON.stringify(settings);
       if (this.usingPreviousSnapshot) {
         this.history.reset(settings);
-        if (await this.persist(false, 'Saved previous valid settings to temp')) {
-          this.last = serialized;
-          this.savedIssues = this.issues;
-        }
+        await this.persist(false, 'Saved previous valid settings to temp');
         return;
       }
-      if (serialized !== this.last) this.history.change(settings);
+      if (JSON.stringify(settings)!==this.last) this.history.change(settings);
       const name = this.history.save(settings.runtime.environment,settings);
-      await this.persist(true);
-      if (this.events.signal.aborted) return;
-      this.last = serialized;
-      this.savedIssues = this.issues;
+      if (!await this.persist(true)) return;
+      this.last=JSON.stringify(settings);
       try {
         const debug = this.viewer.capture3DDebug(settings.runtime);
         downloadDebugJson(name, JSON.stringify({ version: 1, profile: name, capturedAt: new Date().toISOString(), ...debug }, null, 2));
@@ -269,24 +277,23 @@ export class PanelProfiles {
       }
     }),options);
     reset.addEventListener('click',()=>this.enqueue(async()=>{
+      await this.settled();
+      if (this.events.signal.aborted) return;
       await this.apply(this.defaults,true);
       if (this.events.signal.aborted) return;
-      this.history.reset(this.checkedCapture());
-      await this.persist(true);
+      this.history.reset(this.checkedCapture()); await this.persist(true);
     }),options);
     this.select.addEventListener('change',()=>{
       const name=this.select.value;
       this.enqueue(async()=>{
         await this.settled();
         if (this.events.signal.aborted) return;
-        const settings=this.history.select(name,this.checkedCapture());
-        let failure: unknown;
-        try { await this.persist(); } catch(error) { failure=error; }
+        const previous = this.checkedCapture();
+        await this.apply(this.history.restoreTarget(name));
         if (this.events.signal.aborted) return;
-        await this.apply(settings);
-        if (this.events.signal.aborted) return;
+        this.history.select(name, previous);
         this.history.loaded(name, this.checkedCapture());
-        if (failure) throw failure;
+        await this.persist();
       });
     },options);
     for (const type of ['input','change','click','keyup','pointerup','compositionend'] as const) {

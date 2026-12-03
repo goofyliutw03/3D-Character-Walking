@@ -47,7 +47,66 @@ export const wardrobeContent = `
     </div>
   </fieldset>`;
 
-export function bindWardrobe(root: HTMLElement, current: () => DressingRoomPreview | undefined, signal: AbortSignal): () => void {
+export function bindWardrobeControls(root: HTMLElement, getRoom: () => DressingRoomPreview | undefined,
+  signal: AbortSignal): () => void {
+  let room: DressingRoomPreview | undefined;
+  const current = (): DressingRoomPreview | undefined => room === getRoom() ? room : undefined;
+  const dressingCharacter = root.querySelector<HTMLSelectElement>('#dressing-character')!;
+  const syncWardrobe = bindWardrobe(root, current, signal);
+  const dressingMotion = root.querySelector<HTMLSelectElement>('#dressing-motion')!;
+  const dressingPlay = root.querySelector<HTMLButtonElement>('#dressing-play')!;
+  const dressingStop = root.querySelector<HTMLButtonElement>('#dressing-stop')!;
+  const dressingRetry = root.querySelector<HTMLButtonElement>('#dressing-retry')!;
+  const dressingStatus = root.querySelector<HTMLElement>('#dressing-status')!;
+  const refresh = (): void => {
+    if (signal.aborted || room !== getRoom()) return;
+    root.hidden = !room;
+    syncWardrobe();
+    if (!room) return;
+    dressingCharacter.value = room.character;
+    dressingPlay.disabled = room.phase !== 'ready';
+    dressingStop.disabled = !room.motion;
+    const retryHadFocus = root.ownerDocument.activeElement === dressingRetry;
+    dressingRetry.hidden = room.phase !== 'error';
+    if (dressingRetry.hidden && retryHadFocus) dressingCharacter.focus();
+    const motion = room.motion;
+    const statusText = room.phase === 'loading' ? '正在載入裝備…'
+      : room.phase === 'error' ? '裝備載入失敗，可重試。'
+      : motion ? '播放中 · ' + Array.from(dressingMotion.options).find(option => option.value === motion)?.text : '待機';
+    if (dressingStatus.textContent !== statusText) dressingStatus.textContent = statusText;
+  };
+  dressingCharacter.addEventListener('change', () => {
+    const character = dressingCharacter.value;
+    if (character === 'elf' || character === 'stick-figure') void current()?.selectCharacter(character);
+  }, { signal });
+  dressingPlay.addEventListener('click', () => {
+    const room = current();
+    const motion = room?.motions.find(value => value === dressingMotion.value);
+    if (motion) room?.play(motion);
+  }, { signal });
+  dressingStop.addEventListener('click', () => current()?.stop(), { signal });
+  dressingRetry.addEventListener('click', () => {
+    const room = current();
+    if (room) void room.select(room.outfit, true);
+  }, { signal });
+  const detach = (): void => {
+    if (room?.onChange === refresh) room.onChange = undefined;
+    room = undefined;
+  };
+  signal.addEventListener('abort', detach, { once: true });
+  return () => {
+    if (signal.aborted) return;
+    const active = getRoom();
+    if (active !== room) {
+      detach();
+      room = active;
+      if (room) room.onChange = refresh;
+    }
+    refresh();
+  };
+}
+
+function bindWardrobe(root: HTMLElement, current: () => DressingRoomPreview | undefined, signal: AbortSignal): () => void {
   const slotPicker = root.querySelector<HTMLSelectElement>('#wardrobe-slot')!;
   const cards = root.querySelector<HTMLElement>('.wardrobe-cards')!;
   const dyes = root.querySelector<HTMLElement>('.wardrobe-dyes')!;
