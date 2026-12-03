@@ -83,3 +83,16 @@ Token用量：無法取得精確值，缺少可取得的官方階段起始與結
 
 ## 1Y-10 Pointer Lock／四靈敏度與Profiles（2026-11-09）
 控制task11.1／11.2完成並依授權inline審閱通過，無獨立委派。四倍率0.1–5即時套用，鎖定相對位移連續轉向；未鎖定保留預設180度分段上限。Y／Stop、Esc／失焦／hidden、模式與場景、manual接管、pending晚到與dispose清理測試涵蓋。與全部panel profiles整合，具體fresh tests／Release／browser證據、原生headless拒絕及人工限制見[本輪驗證](../panel-settings-profiles/validation.md)。全套175pass；未commit／push，既有手機／GPU人工驗收不變。Token用量無法取得精確值，缺少可取得官方起訖基準。
+
+## 1Y-36 輸入生命週期（2026-12-01）
+
+| 輪次 | 範圍與結果 |
+|---|---|
+| 回歸重現 | 新增兩項跨輸入模組測試。修正前，Pointer Lock 拒絕後進入編輯欄位仍在自動跑，圖形失聯期間也會執行滾輪與 F1 動作。兩項測試均在預期斷言失敗。 |
+| 修正與 inline 審閱 | 手動及鏡頭輸入共用編輯目標判定。進入編輯欄位時走既有暫停流程。圖形失聯時拒收移動、跳躍、快捷鍵及畫布手勢，解除 OrbitControls 的 DOM 綁定。位置復原成功後清空輸入與手勢，再接回 OrbitControls 並開放影格。核對晚到的 Pointer Lock、鍵盤 repeat、下游手勢與位置復原失敗分支，無未解可操作發現。 |
+| 重驗 | 相關 40 項與完整 330 項測試通過，TypeScript 與 Vite production build 通過，git diff --check 通過。一般 sandbox 的目錄重新命名與 loopback 限制由本機核准重跑排除。 |
+| 隔離瀏覽器 | Headless Chrome／SwiftShader 的 Needle 與 legacy 均通過。注入 Pointer Lock 拒絕後以原始 Tab 順序抵達巡迴路線欄，驗證暫停、Y 恢復與停止。實際呼叫 WEBGL_lose_context，失聯期間按住 W、按放 Space 並按 Y，復原後維持 Idle，放開重按可走路與跳躍。兩個入口均重跑 Profiles 跨場景晚期套用故障，原場景與儲存資料保留，重試成功。 |
+
+範圍為兩項 P2 與既有 Profiles 回歸。瀏覽器驗證使用軟體渲染與注入拒絕。回退時撤除本輪輸入判定、WebGL 生命週期接線與兩項測試，保留 1Y-34 的既有未提交變更。
+
+Release 於 2026-12-01 20:46:31 +08:00 完成 tests、build、sync。新增 18、更新 1、略過 64，Update 版本為 000000000018。正式入口、入口 JS 與 ViewerApp JS 的 SHA256 均與 dist 相符，既有 localhost:4174 預覽回傳新入口。

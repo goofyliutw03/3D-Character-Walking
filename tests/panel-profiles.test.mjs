@@ -273,3 +273,86 @@ test('swim appearance round-trips in v1 profiles and rejects unsupported combina
    assert.equal(validViewerSettings({ ...settings, swimAppearance: invalid }), false);
  }
 });
+
+function profilePanel(t, apply) {
+  const document = Object.assign(new EventTarget(), { querySelector: () => null, createElement: () => ({}) });
+  const priorDocument = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  Object.defineProperty(globalThis, 'document', { value: document, configurable: true });
+  t.after(() => {
+    if (priorDocument) Object.defineProperty(globalThis, 'document', priorDocument);
+    else delete globalThis.document;
+  });
+
+  const select = Object.assign(new EventTarget(), { value: 'temp', replaceChildren() {}, append() {} });
+  const status = { textContent: '' };
+  const controls = {
+    '#panel-profile': select, '#profile-status': status,
+    '#panel-save': new EventTarget(), '#panel-reset': new EventTarget(),
+  };
+  const root = Object.assign(new EventTarget(), {
+    querySelector: key => controls[key], querySelectorAll: () => [], inert: false,
+  });
+  const runtime = citySettings();
+  const layout = { width: 300, collapsed: false, open: {} };
+  const sync = t.mock.fn();
+  const capture = t.mock.fn(() => runtime);
+  const viewer = { getPanelSettings: capture, applyPanelSettings: t.mock.fn(apply) };
+  const panel = new PanelProfiles(root, viewer, { getSettings: () => layout, applySettings() {} }, sync);
+  const history = new ProfileHistory();
+  history.reset({ runtime, fields: {}, layout });
+  history.save('city', { runtime: { ...runtime, walkSpeed: 3 }, fields: {}, layout });
+  const stored = JSON.stringify(history.data);
+  panel.storage.read = async () => stored;
+  const write = t.mock.method(panel.storage, 'write', async () => {});
+  t.after(() => panel.dispose());
+  return { panel, select, status, sync, capture, write, viewer };
+}
+
+test('failed profile restore keeps the previous selection and leaves storage untouched', async t => {
+  const fixture = profilePanel(t, async settings => {
+    if (settings.walkSpeed === 3) throw Error('Character needs more clearance');
+  });
+  await fixture.panel.initialize();
+  fixture.select.value = 'city00';
+  fixture.select.dispatchEvent(new Event('change'));
+  await fixture.panel.queue;
+  assert.equal(fixture.select.value, 'temp');
+  assert.equal(fixture.write.mock.callCount(), 0);
+  assert.match(fixture.status.textContent, /Character needs more clearance/);
+});
+
+test('disposing during initial restore prevents late UI synchronization and capture', async t => {
+  const entered = Promise.withResolvers();
+  const finish = Promise.withResolvers();
+  const fixture = profilePanel(t, () => { entered.resolve(); return finish.promise; });
+  const initialization = fixture.panel.initialize();
+  await entered.promise;
+  const captures = fixture.capture.mock.callCount();
+  fixture.panel.dispose();
+  finish.resolve();
+  await initialization;
+  assert.equal(fixture.sync.mock.callCount(), 0);
+  assert.equal(fixture.capture.mock.callCount(), captures);
+});
+
+test('successful profile restore commits selection and temp only after applying', async t => {
+  const entered = Promise.withResolvers();
+  const finish = Promise.withResolvers();
+  const fixture = profilePanel(t, async settings => {
+    if (settings.walkSpeed === 3) {
+      entered.resolve();
+      await finish.promise;
+    }
+  });
+  await fixture.panel.initialize();
+  fixture.select.value = 'city00';
+  fixture.select.dispatchEvent(new Event('change'));
+  await entered.promise;
+  assert.equal(fixture.write.mock.callCount(), 0);
+  finish.resolve();
+  await fixture.panel.queue;
+  assert.equal(fixture.select.value, 'city00');
+  assert.equal(fixture.write.mock.callCount(), 1);
+  const saved = JSON.parse(fixture.write.mock.calls[0].arguments[0]);
+  assert.equal(saved.temp.settings.runtime.walkSpeed, 1.8);
+});

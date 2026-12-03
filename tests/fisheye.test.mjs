@@ -27,6 +27,14 @@ test('3.1–3.2: square wide-angle capture and aspect-correct output survive res
   pass.render(renderer, new Scene(), camera);
   assert.equal(material.uniforms.aspect.value, 390 / 844);
   assert.equal(calls[0].target.width, calls[0].target.height);
+  pass.resize(390, 844, 2, .75);
+  calls.length = 0;
+  pass.render(renderer, new Scene(), camera);
+  assert.equal(calls[0].target.width, 1536);
+  assert.equal(calls[0].target.height, 1536);
+  assert.equal(calls[0].camera.fov, 160);
+  pass.resize(844, 390, 2);
+  assert.equal(calls[0].target.width, 2048);
   pass.dispose();
 });
 test('3.3, 4.2: render target restores on error, resources dispose exactly once', () => {

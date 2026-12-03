@@ -87,7 +87,9 @@ export function controlPanelContent(obstructionHint: string): string {
         ` }
     ] },
     { id: 'scene', label: 'Scene display', open: false, children: [
-      { id: 'fps-diagnostics', label: '效能記錄', open: true, content: `<label class="toggle-row" for="fps-recording"><span>自動下載 FPS 診斷 JSON</span><input id="fps-recording" type="checkbox" aria-describedby="fps-recording-hint"></label>
+      { id: 'fps-diagnostics', label: '效能記錄', open: true, content: `<label class="toggle-row" for="auto-lower-resolution"><span>Auto lower 3D model resolution if FPS &lt; 30</span><input id="auto-lower-resolution" type="checkbox" checked aria-describedby="auto-lower-resolution-hint"></label>
+        <p class="hint" id="auto-lower-resolution-hint">低於 30 FPS 時降低 3D 畫面解析度。取消勾選即恢復原始解析度。</p>
+        <label class="toggle-row" for="fps-recording"><span>自動下載 FPS 診斷 JSON</span><input id="fps-recording" type="checkbox" aria-describedby="fps-recording-hint"></label>
         <p class="hint" id="fps-recording-hint">FPS 跨越 30 或 15 門檻時，記錄 Panel 與 3D 狀態。瀏覽器可能要求允許自動下載。</p>
         <p class="hint" id="fps-recording-status" role="status"></p>` },
       { id: 'environment', label: 'Environment', open: true, content: `<label class="select-label" for="environment">Active environment</label>

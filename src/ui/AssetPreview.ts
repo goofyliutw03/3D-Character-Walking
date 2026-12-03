@@ -1,22 +1,38 @@
-import { Box3, HemisphereLight, PerspectiveCamera, Scene, Sphere, Vector3, WebGLRenderer } from 'three';
+import {
+  Box3, Group, HemisphereLight, ImageBitmapLoader, LoadingManager, PerspectiveCamera, Scene, Sphere,
+  Vector3, WebGLRenderer, type Object3D,
+} from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { disposeModel } from '../character/RiggedCharacter.ts';
 
 export async function showAssetPreview(
   host: HTMLElement, angle: HTMLInputElement, bytes: Uint8Array<ArrayBuffer>, isCurrent: () => boolean,
 ): Promise<() => void> {
-  const { scene: model } = await new GLTFLoader().parseAsync(bytes.slice().buffer, '');
-  if (!isCurrent()) {
-    disposeModel(model);
-    return () => {};
-  }
+  const bitmaps = new Set<ImageBitmap>();
+  let disposed = false;
+  const loader = new GLTFLoader(new LoadingManager()).register(parser => {
+    const images = parser.textureLoader;
+    if (images instanceof ImageBitmapLoader) {
+      const load = images.load.bind(images);
+      images.load = (url, onLoad, onProgress, onError) => {
+        // Three's ImageBitmapLoader bypasses the global Cache for blob URLs.
+        if (!url.startsWith('blob:')) return load(url, onLoad, onProgress, onError);
+        load(url, bitmap => {
+          if (disposed) bitmap.close();
+          else bitmaps.add(bitmap);
+          onLoad?.(bitmap);
+        }, onProgress, onError);
+      };
+    }
+    return { name: 'asset-preview-bitmap-lifetime' };
+  });
+  let models: Object3D[] = [];
   const scene = new Scene();
-  scene.add(model, new HemisphereLight('#fff9ef', '#a8b4ca', 3));
   const camera = new PerspectiveCamera(42, 1, 0.01, 100);
   let renderer: WebGLRenderer | undefined;
   let resize: ResizeObserver | undefined;
   function render(): void {
-    if (!renderer) return;
+    if (disposed || !renderer) return;
     const width = Math.max(host.clientWidth, 1);
     const height = Math.max(host.clientHeight, 1);
     camera.aspect = width / height;
@@ -28,14 +44,28 @@ export async function showAssetPreview(
     renderer.render(scene, camera);
   }
   const dispose = () => {
+    if (disposed) return;
+    disposed = true;
     resize?.disconnect();
     angle.removeEventListener('input', render);
-    disposeModel(model);
+    const modelResources = new Group();
+    for (const model of models) modelResources.add(model);
+    models = [];
+    disposeModel(modelResources);
     renderer?.dispose();
+    for (const bitmap of bitmaps) bitmap.close();
+    bitmaps.clear();
     renderer?.forceContextLoss();
     renderer?.domElement.remove();
   };
   try {
+    const { scene: model, scenes } = await loader.parseAsync(bytes.slice().buffer, '');
+    models = scenes;
+    if (!isCurrent()) {
+      dispose();
+      return dispose;
+    }
+    scene.add(model, new HemisphereLight('#fff9ef', '#a8b4ca', 3));
     const sphere = new Box3().setFromObject(model).getBoundingSphere(new Sphere());
     if (!Number.isFinite(sphere.radius) || sphere.radius <= 0 || !sphere.center.toArray().every(Number.isFinite)) {
       throw new Error('GLB 沒有可預覽的可見幾何。');

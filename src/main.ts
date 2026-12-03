@@ -1,4 +1,5 @@
-import { isEnvironmentId } from './scene/EnvironmentId';
+import { SceneControls } from './ui/SceneControls';
+import { FloatingViewport } from './ui/FloatingViewport';
 import { bindEnvironmentLights } from './ui/EnvironmentLightControls';
 import { PanelProfiles, profileControlsContent } from './ui/PanelProfiles';
 import { fpsBoundary, fpsHealth, type FpsHealth } from './ui/FpsHealth';
@@ -18,7 +19,7 @@ import { LoadingPanel } from './ui/LoadingPanel';
 import type { ObstructionMode } from './camera/CameraObstruction';
 import { controlPanelContent } from './ui/controlPanelContent';
 import { ControlPanel } from './ui/ControlPanel';
-import { bindWardrobe, wardrobeContent } from './ui/WardrobeControls';
+import { bindWardrobeControls, wardrobeContent } from './ui/WardrobeControls';
 import { bindAssetTransfer } from './ui/AssetTransfer.ts';
 import type { TrafficSnapshot } from './simulation/TrafficSimulation';
 import './style.css';
@@ -61,8 +62,10 @@ app.innerHTML = `
       <span id="panel-resize-help" class="sr-only">Use Left and Right arrows to resize, Shift for larger steps, Home for minimum and End for maximum width.</span>
     </aside>
     <div class="scene-workspace">
+    <div class="scene-slot">
     <section class="viewport" aria-label="Scene workspace" aria-busy="true">
       <div id="scene"></div>
+      <button class="floating-viewport-handle" type="button" aria-label="移動浮窗，可用方向鍵" title="拖曳移動浮窗">⠿</button>
       <div class="scene-title"><span class="eyebrow">THE NEIGHBORHOOD</span><h2>Maple Avenue</h2><p>A quiet street. An open canvas.</p></div>
       <div class="scene-badge"><span class="status-dot"></span> LIVE SCENE</div>
       <div class="scene-bottom"><div class="interaction-guide" id="interaction-guide"><span><b>Drag</b> orbit</span><span><b>Scroll</b> zoom</span><span><b>Right drag</b> pan</span></div><button id="reset" class="reset-button" aria-label="Reset camera">↺ <span>Reset view</span></button></div>
@@ -76,6 +79,7 @@ app.innerHTML = `
         <button id="retry-character" type="button" hidden>Retry character</button>
       </div>
     </section>
+    </div>
     <section class="dressing-controls" aria-label="化妝室控制" hidden>
       <label>角色 <select id="dressing-character">
         <option value="elf">女精靈</option><option value="stick-figure">火柴人</option>
@@ -124,13 +128,24 @@ const fps = document.querySelector<HTMLElement>('#fps')!;
 const fpsMetrics = document.querySelector<HTMLElement>('#fps-metrics')!;
 const fpsLight = document.querySelector<HTMLElement>('#fps-light')!;
 const fpsRecording = document.querySelector<HTMLInputElement>('#fps-recording')!;
+const autoLowerResolution = document.querySelector<HTMLInputElement>('#auto-lower-resolution')!;
 const fpsRecordingStatus = document.querySelector<HTMLElement>('#fps-recording-status')!;
 const drawCount = document.querySelector<HTMLElement>('#draw-count')!;
 const triangleCount = document.querySelector<HTMLElement>('#triangle-count')!;
 const sceneMetrics = document.querySelector<HTMLElement>('#scene-metrics')!;
 const fpsLabels: Record<FpsHealth, string> = { normal: 'FPS 正常', warning: 'FPS 警告', critical: 'FPS 嚴重' };
 let previousFps: number | undefined;
-function reportFps(value: number): void {
+function reportFps(value: number | undefined): void {
+  if (value === undefined) {
+    previousFps = undefined;
+    fps.textContent = '—';
+    delete fpsMetrics.dataset.health;
+    fpsLight.setAttribute('aria-label', 'FPS 尚未取樣');
+    return;
+  }
+  if (value < 30 && autoLowerResolution.checked && !document.hidden && viewport.getAttribute('aria-busy') !== 'true') {
+    viewer?.setReducedRenderResolution(true);
+  }
   const state = fpsHealth(value);
   fps.textContent = String(value);
   fpsMetrics.dataset.health = state;
@@ -139,7 +154,7 @@ function reportFps(value: number): void {
   previousFps = value;
   if (!boundary || !fpsRecording.checked || !panelProfiles) return;
   try {
-    panelProfiles.downloadFpsSnapshot(boundary);
+    panelProfiles.downloadFpsSnapshot(boundary, viewport);
     fpsRecordingStatus.textContent = `${value} FPS · 已送出 JSON 下載要求。`;
   } catch (error) {
     fpsRecordingStatus.textContent = `無法匯出 FPS 診斷 JSON：${error instanceof Error ? error.message : String(error)}`;
@@ -166,6 +181,10 @@ const controls = [...document.querySelectorAll<HTMLButtonElement | HTMLInputElem
 )].filter(control => !control.closest('#asset-transfer'));
 controls.forEach(control => { if (control !== retryCharacter) control.disabled = true; });
 let viewer: ViewerApp | undefined;
+autoLowerResolution.addEventListener('change', () => {
+  if (!autoLowerResolution.checked) viewer?.setReducedRenderResolution(false);
+}, { signal: uiEvents.signal });
+const floatingViewport = new FloatingViewport(viewport.parentElement!, viewport, () => viewer?.cancelViewportInteraction());
 let fatal = false;
 retryCharacter.addEventListener('click', () => {
   if (fatal) window.location.reload();
@@ -295,119 +314,13 @@ try {
     if(element.textContent !== text) element.textContent = text;
   }, reportTraffic);
   const environment = document.querySelector<HTMLSelectElement>('#environment')!;
-  const environmentStatus = document.querySelector('#environment-status')!;
+  const environmentStatus = document.querySelector<HTMLElement>('#environment-status')!;
   document.querySelector<HTMLButtonElement>('#scan-environment')!.addEventListener('click',
     () => viewer?.scanEnvironment(), { signal: uiEvents.signal });
   const syncEnvironmentLights = bindEnvironmentLights(document.querySelector<HTMLElement>('#environment-lights')!, viewer, uiEvents.signal);
   const syncHeadlamp = bindHeadlampControls(document.querySelector<HTMLFieldSetElement>('#headlamp-controls')!, viewer, uiEvents.signal);
-  const dressingControls = document.querySelector<HTMLElement>('.dressing-controls')!;
-  const dressingCharacter = document.querySelector<HTMLSelectElement>('#dressing-character')!;
-  const syncWardrobe = bindWardrobe(dressingControls, () => viewer!.dressingRoom, uiEvents.signal);
-  const dressingMotion = document.querySelector<HTMLSelectElement>('#dressing-motion')!;
-  const dressingPlay = document.querySelector<HTMLButtonElement>('#dressing-play')!;
-  const dressingStop = document.querySelector<HTMLButtonElement>('#dressing-stop')!;
-  const dressingRetry = document.querySelector<HTMLButtonElement>('#dressing-retry')!;
-  const dressingStatus = document.querySelector<HTMLElement>('#dressing-status')!;
-  const syncDressingRoom = (): void => {
-    const room = viewer!.dressingRoom;
-    dressingControls.hidden = !room;
-    syncWardrobe();
-    if (!room) return;
-    room.onChange = syncDressingRoom;
-    dressingCharacter.value = room.character;
-    dressingPlay.disabled = room.phase !== 'ready';
-    dressingStop.disabled = !room.motion;
-    dressingRetry.hidden = room.phase !== 'error';
-    const statusText = room.phase === 'loading' ? '正在載入裝備…'
-      : room.phase === 'error' ? '裝備載入失敗，可重試。'
-      : room.motion ? '播放中 · ' + Array.from(dressingMotion.options).find(option => option.value === room.motion)?.text : '待機';
-    if (dressingStatus.textContent !== statusText) dressingStatus.textContent = statusText;
-  };
-  dressingCharacter.addEventListener('change', () => {
-    const character = dressingCharacter.value;
-    if (character === 'elf' || character === 'stick-figure') void viewer!.dressingRoom?.selectCharacter(character);
-  }, { signal: uiEvents.signal });
-  dressingPlay.addEventListener('click', () => {
-    const room = viewer!.dressingRoom;
-    const motion = room?.motions.find(value => value === dressingMotion.value);
-    if (motion) room?.play(motion);
-  }, { signal: uiEvents.signal });
-  dressingStop.addEventListener('click', () => viewer!.dressingRoom?.stop(), { signal: uiEvents.signal });
-  dressingRetry.addEventListener('click', () => {
-    const room = viewer!.dressingRoom;
-    if (room) void room.select(room.outfit, true);
-  }, { signal: uiEvents.signal });
-  let environmentRequest = 0;
-  let environmentOperation = Promise.resolve();
-  const syncEnvironment = (ready: boolean): void => {
-    const active = viewer!.environmentId;
-    const city = viewer!.cityFeatures;
-    const space = active === 'space';
-    for (const id of ['position-snap', 'walk-speed']) document.querySelector<HTMLInputElement>(`#${id}`)!.disabled = space;
-    for (const selector of ['label[for="position-snap"]', 'label[for="walk-speed"]', '#walk-speed', '#walk-speed-value', '#position-help']) {
-      document.querySelector<HTMLElement>(selector)!.hidden = space;
-    }
-    document.querySelector<HTMLElement>('#space-position-help')!.hidden = !space;
-    const waterway = active === 'waterway';
-    const swim = active === 'swim' || active === 'pool' || waterway;
-    const pool = active === 'pool';
-    const gate = document.querySelector<HTMLButtonElement>('#waterway-gate')!;
-    gate.hidden = !waterway;
-    gate.textContent = viewer!.waterwayGateClosed ? 'Open sluice gate' : 'Close sluice gate';
-    environment.value = active;
-    viewport.dataset.environment = active;
-    const dressing = active === 'dressing-room';
-    syncDressingRoom();
-    environmentStatus.textContent = ready ? (dressing ? '化妝室已就緒。' : space ? 'Bounded space ready.' : waterway ? 'Underground waterway ready.' : pool ? 'Bounded Pool ready.' : swim ? 'Tidal Pool ready.' : active === 'room' ? '莊園豪宅已就緒。' : city ? 'City street ready.' : active === 'flight' ? 'Flight ready.' : active === 'terrain' ? 'Terrain ready.' : 'Cave ready.') : 'Could not switch. Current environment kept.';
-    document.querySelector<HTMLElement>('#swim-controls')!.hidden = !swim;
-    document.querySelector<HTMLElement>('#swim-controls')!.inert = !swim;
-    document.querySelector('#swim-result')!.textContent = '';
-    const appearance = viewer!.getSwimAppearance();
-    document.querySelector<HTMLSelectElement>('#swim-pose')!.value = appearance.pose;
-    document.querySelector<HTMLSelectElement>('#swim-outfit')!.value = appearance.outfit;
-    document.querySelector<HTMLSelectElement>('#swim-pose')!.disabled = pool || waterway;
-    document.querySelector<HTMLSelectElement>('#swim-outfit')!.disabled = pool || waterway;
-    document.querySelector<HTMLElement>('#flight-controls')!.hidden = active !== 'flight';
-    document.querySelector<HTMLElement>('#flight-controls')!.inert = active !== 'flight';
-    document.querySelector('#flight-result')!.textContent = '';
-    const terrain = viewer!.getTerrainSettings();
-    document.querySelector<HTMLElement>('#terrain-controls')!.hidden = !terrain;
-    document.querySelector<HTMLElement>('#terrain-controls')!.inert = !terrain;
-    if (terrain) {
-      document.querySelector<HTMLSelectElement>('#terrain-quality')!.value = terrain.quality;
-      document.querySelector<HTMLInputElement>('#terrain-wind')!.checked = terrain.wind;
-    }
-    for (const id of ['city-buildings', 'traffic-simulation', 'water-feature', 'character-tour']) {
-      const group = document.querySelector<HTMLElement>(`#function-${id}`)!;
-      const visible = city || (swim && !waterway && id === 'water-feature');
-      group.hidden = !visible;
-      group.inert = !visible;
-    }
-    lampFieldset.hidden = !city;
-    lampFieldset.inert = !city;
-    lighting.value = viewer!.getTimeOfDay();
-    solarControls?.sync();
-    syncHeadlamp();
-    syncEnvironmentLights();
-    syncLampControls();
-    document.querySelector('#water-feature-hint')!.textContent = swim ? 'Water quality also controls plants and bubbles.' : 'A small cascade at the far end of the street. Walk around the stone basin.';
-    document.querySelector<HTMLElement>('label[for="water-lens"]')!.hidden = swim;
-    document.querySelector<HTMLElement>('#water-lens-hint')!.hidden = swim;
-    document.querySelector('.project-name')!.innerHTML = dressing ? '化妝室' : space ? 'Bounded space' : waterway ? 'Underground waterway' : pool ? 'Bounded pool <span>/</span> Validation area' : swim ? 'Tidal Pool <span>/</span> Validation area' : active === 'room' ? '莊園豪宅 <span>/</span> Manor estate' : city ? 'City street <span>/</span> Untitled scene' : active === 'flight' ? 'Bounded flight <span>/</span> Validation area' : active === 'terrain' ? 'Natural terrain <span>/</span> Validation area' : 'Underground <span>/</span> Validation area';
-    document.querySelector('.scene-title .eyebrow')!.textContent = dressing ? '' : space ? 'ORBITAL RELAY' : waterway ? 'UNDERGROUND' : swim ? 'THE POOL' : active === 'room' ? 'THE ESTATE' : city ? 'THE NEIGHBORHOOD' : active === 'flight' ? 'THE AIRSPACE' : active === 'terrain' ? 'THE HILLS' : 'UNDERGROUND';
-    document.querySelector('.scene-title h2')!.textContent = dressing ? '化妝室' : space ? 'Orbital Relay' : waterway ? 'Underground waterway' : pool ? 'Bounded pool' : swim ? 'Tidal Pool' : active === 'room' ? '莊園豪宅' : city ? 'Maple Avenue' : active === 'flight' ? 'Sky Range' : active === 'terrain' ? 'Wind Meadow' : 'Rock Chamber';
-    document.querySelector('.scene-title p')!.textContent = dressing ? '切換裝備並試播角色動作。' : space ? 'Fly through the marked volume and around relay modules.' : waterway ? 'Enter and leave at the marked bank. Tap dry ground to navigate.' : pool ? 'Enter from the deck. Climb out at the marked edge.' : swim ? 'Walk off the gold platform to swim.' : active === 'room' ? '從前庭進入莊園，沿樓梯探索地下室、四層樓和屋頂陽台，或穿過後門前往花園。' : city ? 'A quiet street. An open canvas.' : active === 'flight' ? 'Finite airspace. Clear landings. Procedural clouds.' : active === 'terrain' ? 'Rolling ground. Shared heights. Moving grass.' : 'A walkable chamber with solid walls.';
-  };
-  const changeEnvironment = async (): Promise<void> => {
-    const id = isEnvironmentId(environment.value) ? environment.value : 'city';
-    const request = ++environmentRequest;
-    environmentStatus.textContent = 'Preparing environment…';
-    const ready = await viewer!.selectEnvironment(id);
-    if (uiEvents.signal.aborted || request !== environmentRequest) return;
-    syncEnvironment(ready);
-    panelProfiles?.changed();
-  };
-  environment.addEventListener('change', () => { environmentOperation = changeEnvironment(); }, { signal: uiEvents.signal });
+  const syncDressingRoom = bindWardrobeControls(document.querySelector<HTMLElement>('.dressing-controls')!,
+    () => viewer?.dressingRoom, uiEvents.signal);
   document.querySelector<HTMLSelectElement>('#terrain-quality')!.addEventListener('change', event => {
     viewer?.configureTerrain({ quality: (event.target as HTMLSelectElement).value as 'standard' | 'low' });
     panelProfiles?.changed();
@@ -635,7 +548,11 @@ try {
   lighting.addEventListener('change', () => { viewer?.setTimeOfDay(lighting.value as TimeOfDay); solarControls?.sync(); syncLampControls(); }, { signal: uiEvents.signal });
   shadows.addEventListener('change', () => { viewer?.setShadows(shadows.checked); syncLampControls(); }, { signal: uiEvents.signal });
   syncLampControls();
+  const sceneControls = new SceneControls(viewer, environment, environmentStatus, viewport, lampFieldset, lighting,
+    uiEvents.signal, { syncDressingRoom, syncSolar: () => solarControls?.sync(), syncHeadlamp, syncEnvironmentLights,
+      syncLampControls: () => syncLampControls(), changed: () => panelProfiles?.changed() });
   panelProfiles = new PanelProfiles(document.querySelector<HTMLElement>('.control-panel')!, viewer, controlPanel, settings => {
+    if (!autoLowerResolution.checked) viewer?.setReducedRenderResolution(false);
     shadows.checked = settings.shadows;
     projectileAim.value = viewer!.getProjectileAim();
     document.querySelector<HTMLInputElement>('#walk-speed')!.value = String(settings.walkSpeed);
@@ -644,10 +561,10 @@ try {
     for (const [key, sensitivity] of Object.entries(settings.sensitivity)) {
       document.querySelector<HTMLInputElement>(`#look-${key}`)!.value = String(sensitivity);
     }
-    syncEnvironment(true);
+    sceneControls.sync(true);
     syncTraffic(); syncWater(); syncExpression(false);
     updateCharacterStatus(viewer!.getCharacterStatus());
-  }, () => environmentOperation);
+  }, () => sceneControls.settled());
   await panelProfiles.initialize();
 } catch (cause) {
   fatal = true;
@@ -661,6 +578,6 @@ try {
 }
 }
 void initialize();
-const dispose = (): void => { uiEvents.abort(); panelProfiles?.dispose(); solarControls?.dispose(); controlPanel.dispose(); viewer?.dispose(); };
+const dispose = (): void => { uiEvents.abort(); floatingViewport.dispose(); panelProfiles?.dispose(); solarControls?.dispose(); controlPanel.dispose(); viewer?.dispose(); };
 window.addEventListener('pagehide', event => { if (!event.persisted) dispose(); }, { signal: uiEvents.signal });
 if (import.meta.hot) import.meta.hot.dispose(dispose);

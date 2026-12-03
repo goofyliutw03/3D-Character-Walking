@@ -75,7 +75,9 @@ export class SceneSwitch {
 
   cancel(): void { this.version++; }
 
-  async select(id: EnvironmentId, prepare: () => Promise<Environment>, bind: (next: Environment) => void): Promise<boolean> {
+  async select(id: EnvironmentId, prepare: () => Promise<Environment>, bind: (next: Environment) => void,
+    options?: { signal?: AbortSignal; beforeRollback?(error: unknown): void }): Promise<boolean> {
+    if (options?.signal?.aborted) return false;
     const version = ++this.version;
     if (id === this.current.id) return true;
     let next: Environment;
@@ -84,7 +86,7 @@ export class SceneSwitch {
     } catch {
       return false;
     }
-    if (version !== this.version) {
+    if (version !== this.version || options?.signal?.aborted) {
       next.dispose();
       return false;
     }
@@ -94,12 +96,15 @@ export class SceneSwitch {
     this.current = next;
     this.syncAppearance();
     try { bind(next); }
-    catch {
+    catch (error) {
       next.scene.removeFromParent();
       this.root.add(previous.scene);
       this.current = previous;
       this.syncAppearance();
-      try { bind(previous); } finally { next.dispose(); }
+      try {
+        options?.beforeRollback?.(error);
+        bind(previous);
+      } finally { next.dispose(); }
       return false;
     }
     previous.dispose();

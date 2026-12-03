@@ -52,9 +52,32 @@ test('scene switch retains the active root on failure, supersession and cancella
 
 test('scene bind failure restores previous scene before disposing rejected scene', async()=>{
   const city=environment('city'),flight=environment('flight'),scenes=new SceneSwitch(city),bindings=[];
-  assert.equal(await scenes.select('flight',async()=>flight,next=>{bindings.push(next.id);if(next.id==='flight')throw Error('bind failed');}),false);
+  assert.equal(await scenes.select('flight', async () => flight, next => {
+    bindings.push(next.id);
+    if (next.id === 'flight') throw Error('bind failed');
+  }, { beforeRollback(error) {
+    assert.match(error.message, /bind failed/);
+    assert.equal(scenes.active, city);
+    bindings.push('restore settings');
+  } }), false);
   assert.equal(scenes.active,city);assert.equal(city.scene.parent,scenes.root);assert.equal(city.disposals,0);
-  assert.equal(flight.disposals,1);assert.deepEqual(bindings,['flight','city']);
+  assert.equal(flight.disposals,1);assert.deepEqual(bindings,['flight','restore settings','city']);
+});
+
+test('aborting a pending scene restore releases the candidate without rebinding the viewer', async () => {
+  const city = environment('city');
+  const cave = environment('cave');
+  const scenes = new SceneSwitch(city);
+  const controller = new AbortController();
+  const prepared = Promise.withResolvers();
+  const pending = scenes.select('cave', () => prepared.promise,
+    () => assert.fail('Aborted restore bound a scene'), { signal: controller.signal });
+  controller.abort();
+  prepared.resolve(cave);
+  assert.equal(await pending, false);
+  assert.equal(scenes.active, city);
+  assert.equal(city.disposals, 0);
+  assert.equal(cave.disposals, 1);
 });
 test('cave walking and jump share the visible column footprint', () => {
   const cave = createCave();
@@ -109,4 +132,40 @@ test('cave fixtures redraw their lit sites on load and meet the per-kind minimum
     first.dispose();
     second.dispose();
   }
+});
+
+test('scene controls only synchronize the latest live switch', async t => {
+  const { SceneControls } = await import('../src/ui/SceneControls.ts');
+  const select = Object.assign(new EventTarget(), { value: 'cave' });
+  const status = { textContent: '' };
+  const abort = new AbortController();
+  const cave = Promise.withResolvers();
+  const flight = Promise.withResolvers();
+  const selections = { cave, flight };
+  const viewer = { selectEnvironment: id => selections[id].promise };
+  const changed = t.mock.fn();
+  const controls = new SceneControls(viewer, select, status, {}, {}, {}, abort.signal, { changed });
+  const sync = t.mock.method(controls, 'sync', () => {});
+
+  select.dispatchEvent(new Event('change'));
+  const first = controls.settled();
+  select.value = 'flight';
+  select.dispatchEvent(new Event('change'));
+  const last = controls.settled();
+  cave.resolve(true);
+  await first;
+  assert.equal(sync.mock.callCount(), 0);
+  flight.resolve(false);
+  await last;
+  assert.deepEqual(sync.mock.calls.map(call => call.arguments), [[false]]);
+  assert.equal(changed.mock.callCount(), 1);
+
+  selections.cave = Promise.withResolvers();
+  select.value = 'cave';
+  select.dispatchEvent(new Event('change'));
+  abort.abort();
+  selections.cave.resolve(true);
+  await controls.settled();
+  assert.equal(sync.mock.callCount(), 1);
+  assert.equal(changed.mock.callCount(), 1);
 });

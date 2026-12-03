@@ -30,6 +30,7 @@ export class WaterPrototype {
   private environmentReport: object = {};
   private reportTime='';
   private shaderErrors=0;
+  private contextLost=false;
   private disposed=false;
 
   constructor(private readonly container: HTMLElement) {
@@ -83,11 +84,8 @@ export class WaterPrototype {
     this.bindUI();
     this.observer=new ResizeObserver(()=>this.resize()); this.observer.observe(this.viewport);
     this.resize();
-    this.renderer.domElement.addEventListener('webglcontextlost',event=>{
-      event.preventDefault(); this.cancel('WebGL context lost');
-      this.lens.clear();
-      this.status.textContent='WebGL 連線中斷，請重新整理頁面。'; this.renderer.setAnimationLoop(null);
-    },{signal:this.listeners.signal});
+    this.renderer.domElement.addEventListener('webglcontextlost',event=>this.handleContextLoss(event),
+      {signal:this.listeners.signal});
     document.addEventListener('visibilitychange',()=>{
       this.last=0;
       if(document.hidden) this.cancel('分頁已進入背景');
@@ -98,6 +96,17 @@ export class WaterPrototype {
     },{signal:this.listeners.signal});
     this.status.textContent='水景就緒 · WebGL2';
     this.renderer.setAnimationLoop(now=>this.frame(now));
+  }
+
+  private handleContextLoss(event: Event): void {
+    event.preventDefault();
+    if(this.contextLost) return;
+    this.contextLost=true;
+    this.renderer.setAnimationLoop(null);
+    this.cancel('WebGL context lost');
+    this.lens.clear();
+    this.syncUI();
+    this.status.textContent='WebGL 連線中斷，請重新整理頁面。';
   }
 
   dispose(): void {
@@ -137,7 +146,7 @@ export class WaterPrototype {
     this.camera.position.copy(new Vector3(...(views[view]??views.overview))); this.controls.update();
   }
   private resize(): void {
-    if(this.disposed) return;
+    if(this.disposed || this.contextLost) return;
     if(this.benchmark.running) {
       const fixed=this.fixedViewport;
       if(fixed && (window.innerWidth!==fixed.width || window.innerHeight!==fixed.height || window.devicePixelRatio!==fixed.dpr)) this.cancel('視窗尺寸或 DPR 改變');
@@ -152,7 +161,7 @@ export class WaterPrototype {
     return {calls:i.render.calls,triangles:i.render.triangles,geometries:i.memory.geometries,textures:i.memory.textures,programs:i.programs?.length??0};
   }
   private frame(now:number): void {
-    if(this.disposed) return;
+    if(this.disposed || this.contextLost) return;
     const delta=this.last && !document.hidden ? (now-this.last)/1000 : 0;this.last=now;
     if(this.benchmark.running && this.fixedViewport) {
       const f=this.fixedViewport;
@@ -186,7 +195,7 @@ export class WaterPrototype {
     }
   }
   private startBenchmark(): void {
-    if(this.benchmark.running || this.shaderErrors) return;
+    if(this.disposed || this.contextLost || this.benchmark.running || this.shaderErrors) return;
     if(document.hidden) {this.status.textContent='請在前景分頁開始比較。';return;}
     if(this.viewport.clientWidth<960 || this.viewport.clientHeight<600) {
       this.status.textContent='比較需要觀察區至少 960×600；請放大視窗後重試。';return;
@@ -194,7 +203,7 @@ export class WaterPrototype {
     this.saved=this.water.settings; this.setView('overview');
     this.input('view').value='overview';
     this.camera.position.set(6.7,5.3,7.4);this.controls.target.set(0,.65,0);this.camera.lookAt(this.controls.target);
-    this.controls.enabled=false; this.water.configure({enabled:false,paused:false});
+    this.water.configure({enabled:false,paused:false});
     this.renderer.setPixelRatio(1);this.renderer.setSize(960,600,false);
     this.renderer.domElement.style.width='960px';this.renderer.domElement.style.height='600px';
     this.camera.aspect=960/600;this.camera.updateProjectionMatrix();
@@ -205,28 +214,31 @@ export class WaterPrototype {
       canvas:[960,600],dpr:1,shadow:'PCF 1024 enabled',camera:[6.7,5.3,7.4],target:[0,.65,0],
       quality:this.saved.quality,waveStrength:this.saved.waveStrength,flowSpeed:this.saved.flowSpeed,
       warmupSeconds:5,sampleSeconds:60,rounds:3,clock:'requestAnimationFrame; not GPU timestamp'};
-    this.reportTime='';this.benchmark.start(performance.now());this.lockUI(true);this.status.textContent=this.benchmark.status;
+    this.reportTime='';this.benchmark.start(performance.now());this.syncUI();this.status.textContent=this.benchmark.status;
   }
   private finishBenchmark(): void {
     if(this.saved) this.water.configure(this.saved);
-    this.saved=undefined;this.fixedViewport=undefined;this.controls.enabled=true;
-    this.lockUI(false);this.resize();this.status.textContent=this.benchmark.status;
+    this.saved=undefined;this.fixedViewport=undefined;
+    this.syncUI();this.resize();this.status.textContent=this.benchmark.status;
   }
   private cancel(reason:string): void {
     if(!this.benchmark.running) return;
     this.benchmark.cancel(reason); this.writeBenchmarkReport();this.finishBenchmark();
   }
-  private lockUI(locked:boolean): void {
+  private syncUI(): void {
+    const locked=this.contextLost || this.benchmark.running;
+    this.controls.enabled=!locked;
     (this.element('water-settings') as HTMLFieldSetElement).disabled=locked;
     (this.element('benchmark') as HTMLButtonElement).disabled=locked;
     (this.element('resources') as HTMLButtonElement).disabled=locked;
-    (this.element('cancel') as HTMLButtonElement).disabled=!locked;
+    (this.element('cancel') as HTMLButtonElement).disabled=this.contextLost || !this.benchmark.running;
   }
   private writeBenchmarkReport(): void {
     this.report.textContent=JSON.stringify({status:this.benchmark.status,completedAt:this.reportTime,
       environment:this.environmentReport,shaderErrors:this.shaderErrors,results:this.benchmark.results},null,2);
   }
   private checkResources(): void {
+    if(this.disposed || this.contextLost || this.benchmark.running) return;
     const settings=this.water.settings,cycles:WaterStats[]=[];
     this.water.dispose();this.renderer.render(this.scene,this.camera);
     const baseline=this.stats();

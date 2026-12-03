@@ -112,6 +112,7 @@ export class ViewerApp {
   private motion: Readonly<MotionSnapshot>;
   private readonly reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
   private readonly events = new AbortController();
+  private readonly canvasCaptures = new Set<number>();
   private solarReport: ((heading: number, elevation: number) => void) | null = null;
   private solarHeading = 0;
   private readonly solarDirection = new Vector3();
@@ -122,7 +123,7 @@ export class ViewerApp {
   private disposed = false;
   private needle?: NeedleRuntime;
   private needleReady = false;
-  constructor(private readonly container: HTMLElement, private readonly report: (message: string) => void, private readonly fps: (value: number) => void, private readonly characterReport?: (status: CharacterStatus) => void, assetReport?: (state: LoadingState) => void, private readonly metricsReport?: (stats: RenderStats) => void, targetReport?: (state: LoadingState) => void, private readonly particleReport?: (state: ParticleSnapshot) => void, private readonly trafficReport?: (state: TrafficSnapshot) => void) {
+  constructor(private readonly container: HTMLElement, private readonly report: (message: string) => void, private readonly fps: (value: number | undefined) => void, private readonly characterReport?: (status: CharacterStatus) => void, assetReport?: (state: LoadingState) => void, private readonly metricsReport?: (stats: RenderStats) => void, targetReport?: (state: LoadingState) => void, private readonly particleReport?: (state: ParticleSnapshot) => void, private readonly trafficReport?: (state: TrafficSnapshot) => void) {
     this.view = new SceneRenderer(container, this.camera);
     this.city = new CityScene();
     this.cityEnvironment = {
@@ -147,12 +148,13 @@ export class ViewerApp {
     this.movement = new CharacterController(this.city.walkableWorld);
     this.navigation = new DestinationNavigation(this.city.walkableWorld);
     this.tour = new PathTour(this.city.walkableWorld);
+    const inputAvailable = (): boolean => !this.contextLost && !this.disposed;
     this.input = new InputManager(window, document, () => { this.navigation.cancel(); this.tour.cancel(); this.tap?.cancel(); },
       () => {
         this.stopSwimSpiral();
         if (this.movement instanceof FlightController || this.movement instanceof SwimController ||
           this.movement instanceof PoolSwimController || this.movement instanceof SpaceFlightController) this.movement.stop();
-      });
+      }, inputAvailable);
     this.motion = this.movement.update(0, this.input.sample());
     this.city.updateLampShadowPosition(this.motion);
     this.character.update(this.motion, 0);
@@ -207,6 +209,7 @@ export class ViewerApp {
       () => this.cameraInput?.reset(), () => this.motion.action === 'idle');
     this.cameraModes.configureScene(this.scenes.controls);
     this.cameraInput = new CameraInputManager(canvas, {
+      available: inputAvailable,
       lockEnabled: () => !this.dressingRoom && this.autoRun.enabled && !this.autoRun.paused && this.cameraModes.inputMode !== 'standard',
       mode: () => this.dressingRoom ? 'standard' : this.cameraModes.inputMode,
       clearGesture: () => this.cameraModes.resetGestures(),
@@ -267,13 +270,25 @@ export class ViewerApp {
       }
       else this.navigation.reject();
     });
-    canvas.addEventListener('pointerdown', () => canvas.focus({ preventScroll: true }), { signal: this.events.signal });
+    canvas.addEventListener('pointerdown', event => {
+      this.canvasCaptures.add(event.pointerId);
+      canvas.focus({ preventScroll: true });
+    }, { signal: this.events.signal });
+    canvas.addEventListener('gotpointercapture', event => this.canvasCaptures.add(event.pointerId), { signal: this.events.signal });
+    const forgetPointer = (event: PointerEvent): void => { this.canvasCaptures.delete(event.pointerId); };
+    canvas.addEventListener('lostpointercapture', forgetPointer, { signal: this.events.signal });
+    for (const type of ['pointerup', 'pointercancel'] as const) {
+      window.addEventListener(type, forgetPointer, { capture: true, signal: this.events.signal });
+    }
     canvas.addEventListener('webglcontextlost', event => {
       event.preventDefault(); this.contextLost = true; this.scenes.cancel();
+      this.resetFpsSampling();
       this.view.releaseContextResources();
       resetShadowResources([this.scenes.root, this.city.scene]);
       releaseSceneGpuResources([this.scenes.root, this.city.scene], this.assets.current?.contextResources);
-      this.stop(); this.destinationMarker.hidden = true;
+      this.stop();
+      this.controls.disconnect();
+      this.destinationMarker.hidden = true;
       this.autoRun.clear();
       this.particles.clear(); this.particleReport?.(this.particles.snapshot);
       this.view.waterLens.clear();
@@ -290,12 +305,13 @@ export class ViewerApp {
           : this.environmentId === 'waterway' && this.movement instanceof PoolSwimController && this.movement.recoverDry();
         if (!recovered) { this.report('Recovery position invalid. Reload to recover.'); return; }
       }
+      this.stop();
+      this.controls.connect(canvas);
       this.motion = this.movement.snapshot;
       this.contextLost = false; this.lastTime = 0; this.report('WebGL2 · connection restored'); }, { signal: this.events.signal });
     document.addEventListener('visibilitychange', () => {
       this.lastTime = 0;
-      this.sampleTime = undefined;
-      this.frameCount = 0;
+      this.resetFpsSampling();
       if (document.hidden) this.stop();
     }, { signal: this.events.signal });
     if (new URLSearchParams(location.search).get('engine') === 'legacy') {
@@ -467,7 +483,14 @@ export class ViewerApp {
     this.sampleFrame(time);
   }
 
+  private resetFpsSampling(): void {
+    this.sampleTime = undefined;
+    this.frameCount = 0;
+    this.fps(undefined);
+  }
+
   private sampleFrame(time: number): void {
+    if (document.hidden) return;
     if (this.sampleTime === undefined) {
       this.sampleTime = time;
       return;
@@ -481,6 +504,7 @@ export class ViewerApp {
     }
   }
   get environmentId(): EnvironmentId { return this.scenes.active.id; }
+  setReducedRenderResolution(reduced: boolean): void { this.view.setReducedResolution(reduced); }
   get dressingRoom() { return this.scenes.active.dressingRoom; }
   get cityFeatures(): boolean { return this.scenes.active.cityFeatures; }
 
@@ -502,7 +526,15 @@ export class ViewerApp {
     return new CharacterController(walkableWorld, shape, spawn);
   }
 
-  async selectEnvironment(id: EnvironmentId): Promise<boolean> {
+  selectEnvironment(id: EnvironmentId): Promise<boolean> {
+    return this.switchEnvironment(id);
+  }
+
+  private async switchEnvironment(id: EnvironmentId, transaction?: {
+    signal?: AbortSignal;
+    afterBind(environment: EnvironmentId): void;
+    beforeRollback(error: unknown): void;
+  }): Promise<boolean> {
     if (this.disposed || this.contextLost || !isEnvironmentId(id)) return false;
     this.sceneSettings[this.environmentId] = this.captureSceneSettings();
     return this.scenes.select(id, async () => {
@@ -563,8 +595,9 @@ export class ViewerApp {
       this.character.update(this.motion, 0);
       if (this.assets.current) this.updateRiggedCharacter(this.assets.current, 0);
       next.headlamp?.update(this.getCameraSubject(), 0, this.reducedMotion.matches);
-      this.view.renderer.domElement.setAttribute('aria-label', `Interactive ${id}`);
-    });
+      this.view.renderer.domElement.setAttribute('aria-label', `Interactive ${next.id}`);
+      transaction?.afterBind(next.id);
+    }, transaction);
   }
 
   private captureSceneSettings(): SceneSettings {
@@ -597,18 +630,75 @@ export class ViewerApp {
       lamps: this.getLampShadowOptions().filter(item => item.selected).map(item => item.id),
       lampDetection: this.getLampShadowDetection(), inspector: this.inspector.getSettings() });
   }
-  async applyPanelSettings(settings: ViewerSettings, reset = false): Promise<void> {
+  async applyPanelSettings(settings: ViewerSettings, reset = false, signal?: AbortSignal): Promise<void> {
+    signal?.throwIfAborted();
     if (!validViewerSettings(settings)) throw Error('Invalid panel settings');
+    if (this.disposed || this.contextLost) throw Error('Viewer unavailable');
+    const previous = this.getPanelSettings();
+    const previousMovement = this.movement;
+    const apply = (snapshot: ViewerSettings, reset: boolean, restoring = false): void => {
+      if (!restoring) signal?.throwIfAborted();
+      if (this.disposed || this.contextLost) throw Error('Viewer unavailable');
+      this.applyActivePanelSettings(snapshot, reset, restoring);
+    };
+    const rollback = (): void => {
+      this.movement = previousMovement;
+      this.motion = previousMovement.snapshot;
+      apply(previous, false, true);
+    };
+    let failure: { error: unknown } | undefined;
     this.stop();
-    if (!await this.selectEnvironment(settings.environment)) throw Error('Could not restore environment');
+    if (settings.environment === previous.environment) {
+      try {
+        if (previousMovement instanceof SpaceFlightController) {
+          // Keep the current position and heading available if the spawn reset fails later in the restore.
+          this.movement = this.createMovement(this.scenes.active);
+        }
+        apply(settings, reset);
+      }
+      catch (error) {
+        try { rollback(); }
+        catch (rollbackError) { throw new AggregateError([error, rollbackError], 'Could not restore previous panel settings'); }
+        throw error;
+      }
+      return;
+    }
+    try {
+      // SceneSwitch keeps the previous scene alive until both binding and profile application succeed.
+      const switched = await this.switchEnvironment(settings.environment, {
+        signal,
+        afterBind: environment => {
+          if (environment === settings.environment) apply(settings, reset);
+          else rollback();
+        },
+        beforeRollback: error => {
+          failure = { error };
+          this.sceneSettings = structuredClone(previous.scenes);
+        },
+      });
+      if (switched) return;
+    } catch (rollbackError) {
+      if (failure) throw new AggregateError([failure.error, rollbackError], 'Could not restore previous panel settings');
+      throw rollbackError;
+    }
+    signal?.throwIfAborted();
+    if (failure) throw failure.error;
+    throw Error('Could not restore environment');
+  }
+
+  private applyActivePanelSettings(settings: ViewerSettings, reset: boolean, restoring: boolean): void {
     this.sceneSettings = structuredClone(reset ? this.sceneDefaults : settings.scenes);
     const active = this.sceneSettings[this.environmentId];
     if (active) this.applySceneSettings(active);
-    if (this.movement instanceof SpaceFlightController) {
+    if (!restoring && this.movement instanceof SpaceFlightController) {
       if (!this.movement.reset()) throw Error('Invalid space spawn');
       this.motion = this.movement.snapshot;
     }
     if (!this.setCharacter(settings.variant)) throw Error('Character needs more clearance');
+    if (restoring) {
+      this.character.update(this.motion, 0);
+      if (this.assets.current) this.updateRiggedCharacter(this.assets.current, 0);
+    }
     this.setSwimAppearance(reset ? defaultSwimAppearance : settings.swimAppearance ?? defaultSwimAppearance);
     this.setWalkSpeed(settings.walkSpeed);
     this.setEmotion(settings.expression.emotion); this.setSpeech(settings.expression.speech);
@@ -937,6 +1027,20 @@ export class ViewerApp {
   configureLookSensitivity(patch: Partial<LookSensitivity>): boolean { return this.autoRun.configureSensitivity(patch); }
   getMouseLockStatus(): string { return this.cameraInput.lockStatus; }
   requestMouseLock(): void { this.cameraInput.requestLock(); }
+  cancelViewportInteraction(): void {
+    this.cameraInput.releaseLock();
+    this.stopSwimSpiral();
+    this.cameraModes.resetGestures();
+    this.mouseOrbit.cancel();
+    this.tap.cancel();
+    const canvas = this.view.renderer.domElement;
+    for (const pointerId of this.canvasCaptures) {
+      if (canvas.hasPointerCapture(pointerId)) canvas.releasePointerCapture(pointerId);
+    }
+    this.canvasCaptures.clear();
+    // Reconnecting also clears OrbitControls' document-level drag listeners.
+    if (!this.contextLost && !this.disposed) this.controls.connect(canvas);
+  }
   reverseAutoRun(): void {
     if (!this.autoRun.running) return;
     this.autoRun.reverse();

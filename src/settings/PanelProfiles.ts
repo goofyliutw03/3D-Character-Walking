@@ -36,11 +36,13 @@ export class ProfileHistory<T> {
     this.data.temp = { name: 'temp', createdAt: this.time(), settings: clone(settings) };
     this.selected = 'temp'; this.baseline = undefined;
   }
-  select(name: string, current: T): T {
-    // Capture the destination before writing temp, including a selection of temp itself.
+  restoreTarget(name: string): T {
     const target = name === 'temp' ? this.data.temp : this.data.profiles.find(p => p.name === name);
     if (!target) throw Error('Profile no longer exists');
-    const settings = clone(target.settings);
+    return clone(target.settings);
+  }
+  select(name: string, current: T): T {
+    const settings = this.restoreTarget(name);
     if (this.selected === 'temp' || this.baseline !== JSON.stringify(current)) this.change(current);
     this.selected = name; this.baseline = name === 'temp' ? undefined : JSON.stringify(settings);
     return settings;

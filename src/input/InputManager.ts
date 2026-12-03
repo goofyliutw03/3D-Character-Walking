@@ -1,4 +1,5 @@
 import type { MovementIntent } from '../character/motion';
+import { isEditingTarget } from './isEditingTarget.ts';
 
 export type MoveDirection = 'forward' | 'backward' | 'left' | 'right' | 'up' | 'down' | 'brake';
 const gameKeys = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'ShiftLeft', 'ShiftRight', 'Space']);
@@ -15,12 +16,13 @@ export class InputManager {
   setFlightControls(enabled: boolean, space = false): void {
     this.stop(); this.flightControls = enabled; this.spaceControls = space;
   }
-  constructor(win: Window = window, doc: Document = document, private readonly onManual: () => void = () => {}, private readonly onStop: () => void = () => {}) {
+  constructor(win: Window = window, doc: Document = document, private readonly onManual: () => void = () => {}, private readonly onStop: () => void = () => {},
+    private readonly available: () => boolean = () => true) {
     const signal = this.events.signal;
     win.addEventListener('keydown', event => {
       const accepted = gameKeys.has(event.code) || this.flightControls && ['KeyE','KeyQ','KeyC'].includes(event.code) ||
         this.spaceControls && event.code === 'KeyB';
-      if (!accepted || event.isComposing || this.editing(event.target) || event.altKey || event.ctrlKey || event.metaKey) return;
+      if (!this.available() || !accepted || event.isComposing || isEditingTarget(event.target, true) || event.altKey || event.ctrlKey || event.metaKey) return;
       event.preventDefault();
       if (event.repeat) return;
       this.onManual();
@@ -30,18 +32,14 @@ export class InputManager {
     win.addEventListener('keyup', event => { this.keys.delete(event.code); }, { signal });
     win.addEventListener('blur', () => this.stop(), { signal });
     doc.addEventListener('focusin', event => {
-      if (this.editing(event.target, 'input, textarea, select, [contenteditable]:not([contenteditable="false"])')) this.stop();
+      if (isEditingTarget(event.target)) this.stop();
     }, { signal });
     doc.addEventListener('visibilitychange', () => { if (doc.hidden) this.stop(); }, { signal });
-  }
-  private editing(target: EventTarget | null, selector = 'input, textarea, select, button, [contenteditable]:not([contenteditable="false"])'): boolean {
-    return !!target && 'closest' in target && typeof target.closest === 'function'
-      && !!target.closest(selector);
   }
   bindDirection(button: HTMLButtonElement, direction: MoveDirection, activate?: () => void): void {
     const signal = this.events.signal;
     button.addEventListener('pointerdown', event => {
-      if (event.button !== 0) return;
+      if (!this.available() || event.button !== 0) return;
       event.preventDefault();
       this.onManual();
       this.latch = undefined;
@@ -53,7 +51,7 @@ export class InputManager {
     button.addEventListener('pointercancel', release, { signal });
     button.addEventListener('lostpointercapture', release, { signal });
     button.addEventListener('click', event => {
-      if (event.detail !== 0) return;
+      if (!this.available() || event.detail !== 0) return;
       this.onManual();
       if (activate) activate();
       else if (direction !== 'brake') this.latch = this.latch === direction ? undefined : direction;
@@ -73,8 +71,14 @@ export class InputManager {
       ...(this.spaceControls ? { brake: pressed('brake', 'KeyB') } : {}) };
   }
   get running(): boolean { return this.runToggle || this.keys.has('ShiftLeft') || this.keys.has('ShiftRight'); }
-  setRun(enabled: boolean): void { this.onManual(); this.runToggle = enabled; }
-  jump(): void { this.onManual(); this.jumpPending = true; }
+  setRun(enabled: boolean): void {
+    if (!this.available()) return;
+    this.onManual(); this.runToggle = enabled;
+  }
+  jump(): void {
+    if (!this.available()) return;
+    this.onManual(); this.jumpPending = true;
+  }
   stop(): void {
     this.onManual();
     this.onStop();

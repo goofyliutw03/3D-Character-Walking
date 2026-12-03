@@ -1,6 +1,8 @@
 import type { CameraInputMode } from '../camera/CameraModeManager';
+import { isEditingTarget } from './isEditingTarget.ts';
 
 interface Actions {
+  available?(): boolean;
   mouseSensitivity?(): number;
   lockEnabled?(): boolean;
   mode(): CameraInputMode;
@@ -37,7 +39,14 @@ export class CameraInputManager {
     this.canvas = canvas;
     const options = { capture: true, signal: this.events.signal };
     const doc = canvas.ownerDocument;
-    const eligible = (): boolean => !!actions.lockEnabled?.() && !doc.hidden;
+    const available = (): boolean => actions.available?.() ?? true;
+    const eligible = (): boolean => available() && !!actions.lockEnabled?.() && !doc.hidden;
+    // Block canvas gestures before tap and orbit listeners can capture them.
+    for (const type of ['pointerdown', 'pointermove', 'wheel'] as const) {
+      canvas.addEventListener(type, event => {
+        if (!available()) event.stopImmediatePropagation();
+      }, options);
+    }
     const fail = (): void => { this.lockPending = false; this.lockWanted = false; this.lockStatus = 'Mouse lock denied · click scene to retry (Esc unlocks)'; };
     this.unlock = (): void => {
       this.lockWanted = false;
@@ -213,7 +222,7 @@ export class CameraInputManager {
       actions.wheel(Math.max(-240, Math.min(240, event.deltaY * scale)));
     }, { ...options, passive: false });
     canvas.addEventListener('keydown', event => {
-      if (canvas.ownerDocument.activeElement !== canvas) return;
+      if (!available() || doc.activeElement !== canvas) return;
       if (event.code === 'Escape') { this.releaseLock(); actions.suspend(); return; }
       const unmodified = !event.ctrlKey && !event.shiftKey && !event.altKey && !event.metaKey && !event.isComposing;
       if (unmodified && (event.code === 'KeyI' || event.code === 'KeyO') && actions.depthEnabled?.()) {
@@ -241,6 +250,11 @@ export class CameraInputManager {
       actions.clearGesture();
       if (this.locked || this.lockPending || actions.depthEnabled?.()) { this.releaseLock(); actions.suspend(); }
     }, options);
+    doc.addEventListener('focusin', event => {
+      if (!available() || !isEditingTarget(event.target)) return;
+      this.releaseLock();
+      actions.suspend();
+    }, { signal: this.events.signal });
     window.addEventListener('blur', event => {
       if (event.target !== window) return;
       this.previous = undefined;

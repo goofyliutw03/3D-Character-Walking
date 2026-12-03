@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { InputManager } from '../src/input/InputManager.ts';
 import { AutoRunControls } from '../src/input/AutoRunControls.ts';
 test('four sensitivity axes and continuous locked steering preserve limits',()=>{
  const a=new AutoRunControls();
@@ -44,3 +45,77 @@ test('coarse pointer never requests lock; pending acquisition after dispose is r
  const input=new CameraInputManager(canvas,{mode:()=> 'running-orbit',lockEnabled:()=>true,clearGesture(){},wheelEnabled:()=>true,reverseEnabled:()=>true,move(){},wheel(){},reverse(){},reset(){},suspend(){},toggle(){}});
  t.after(()=>{globalThis.window=old;});input.requestLock();assert.equal(requests,0);win.matchMedia=()=>({matches:false});input.requestLock();assert.equal(requests,1);input.dispose();doc.pointerLockElement=canvas;doc.dispatchEvent(new Event('pointerlockchange'));assert.equal(doc.pointerLockElement,null);
 });
+
+test('editor focus pauses Y auto-run after Pointer Lock rejection', async t => {
+  const { canvas, doc, autoRun, manual } = lifecycle(t);
+  canvas.dispatchEvent(inputEvent('keydown', { code: 'KeyY' }));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(autoRun.running, true);
+  canvas.dispatchEvent(new Event('blur'));
+  const focus = new Event('focusin');
+  Object.defineProperty(focus, 'target', { value: { closest: () => ({}) } });
+  doc.dispatchEvent(focus);
+  assert.equal(autoRun.paused, true);
+  assert.equal(manual.sample().z, 0);
+  canvas.focus();
+  canvas.dispatchEvent(inputEvent('keydown', { code: 'KeyY' }));
+  assert.equal(autoRun.running, true);
+});
+
+test('unavailable renderer rejects movement, jump and camera input until a fresh gesture', t => {
+  const { canvas, win, manual, setAvailable, cameraActions } = lifecycle(t);
+  setAvailable(false);
+  win.dispatchEvent(inputEvent('keydown', { code: 'KeyW' }));
+  win.dispatchEvent(inputEvent('keydown', { code: 'Space' }));
+  win.dispatchEvent(inputEvent('keyup', { code: 'Space' }));
+  manual.setRun(true);
+  manual.jump();
+  canvas.dispatchEvent(inputEvent('wheel', { deltaY: 100 }));
+  canvas.dispatchEvent(inputEvent('keydown', { code: 'F1' }));
+  assert.equal(cameraActions(), 0);
+  setAvailable(true);
+  win.dispatchEvent(inputEvent('keydown', { code: 'KeyW', repeat: true }));
+  assert.deepEqual(manual.sample(), { x: 0, z: 0, run: false, jump: false });
+  win.dispatchEvent(inputEvent('keyup', { code: 'KeyW' }));
+  win.dispatchEvent(inputEvent('keydown', { code: 'KeyW' }));
+  win.dispatchEvent(inputEvent('keydown', { code: 'Space' }));
+  assert.deepEqual(manual.sample(), { x: 0, z: -1, run: false, jump: true });
+  canvas.dispatchEvent(inputEvent('wheel', { deltaY: 100 }));
+  assert.equal(cameraActions(), 1);
+});
+
+function inputEvent(type, fields) {
+  return Object.assign(new Event(type, { cancelable: true }), fields);
+}
+
+function lifecycle(t) {
+  const oldWindow = globalThis.window;
+  const win = new EventTarget(), doc = new EventTarget(), canvas = new EventTarget();
+  globalThis.window = win;
+  canvas.ownerDocument = doc;
+  canvas.focus = () => { doc.activeElement = canvas; };
+  canvas.focus();
+  canvas.requestPointerLock = () => Promise.reject(Error('denied'));
+  const autoRun = new AutoRunControls();
+  let available = true, cameraActions = 0;
+  const manual = new InputManager(win, doc, undefined, undefined, () => available);
+  const camera = new CameraInputManager(canvas, {
+    available: () => available,
+    mode: () => 'running-orbit',
+    lockEnabled: () => autoRun.running,
+    clearGesture() {},
+    wheelEnabled: () => true,
+    reverseEnabled: () => true,
+    move() { cameraActions++; },
+    wheel() { cameraActions++; },
+    reverse() { cameraActions++; },
+    reset() { cameraActions++; },
+    suspend: () => autoRun.suspend(),
+    toggle: () => {
+      autoRun.setEnabled(!autoRun.running, 0);
+      camera.requestLock();
+    },
+  });
+  t.after(() => { camera.dispose(); manual.dispose(); globalThis.window = oldWindow; });
+  return { canvas, doc, win, autoRun, manual, setAvailable: value => { available = value; }, cameraActions: () => cameraActions };
+}

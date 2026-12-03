@@ -34,3 +34,20 @@ Rollback僅移除本輪settings／profiles、鎖定及相關接線／規格／�
 
 ## 收尾補記
 最終預設Needle正式Release追加4checks全過：boot、autosave焦點保留、Save及temp reload；zero captured exceptions，證據`.local/profiles-final-validation/results.json`及needle-release.png。kiro-validate-impl工程整合結果GO：requirements覆蓋、設計邊界、跨task設定流與fresh tests/build/runtime boot均通過；真人Pointer Lock及既有實機驗收仍明確排除，未假造成功。
+
+## 2026-12-01 [1Y-34] 場景與 Profiles 控制
+
+- 工作基準為獨立分支 codex/1y-34-scene-profile-controls、HEAD 925e402。沿用 1Y-31 帶入的化妝室 Profile 驗證與測試差異。
+- 第一輪先跑 Profile 回歸，確認套用失敗仍選取目標、初始化釋放後仍同步畫面。修正後選擇、temp 與持久化在套用成功後提交。開始的儲存可完成，頁面釋放後不再回寫 UI、讀取 Viewer 或發起儲存。
+- 第二輪 inline 審閱核對 SceneSwitch 的提交及回復順序。跨場景套用併入換綁定，原場景留到套用成功。失敗時還原場景快取、面板設定與原移動控制器，並修正回復後的 canvas aria-label。SceneControls 集中場景選單、等待切換與同步，晚到及釋放後結果均不更新 UI。
+- 相關測試 19/19，完整測試 324/324，TypeScript 與 Vite 正式建置成功。沙箱內 localhost 及暫存檔原子替換受限，依宿主審批在沙箱外重驗完整測試。
+- Chrome headless／SwiftShader 在隔離 localhost:4197 對 Needle 與 legacy 各切換十場景。兩個 runtime 均驗證城市 Profile 已套用但提交前故障時回到洞穴，選單復原為 temp、OPFS 內容逐字相同，重試成功。首輪 harness 對既有 aria-label 狀態文字斷言過嚴，改為驗證場景名稱前綴後兩個 runtime 都通過。重現程式位於工作樹忽略的 .local/1y-34-browser.mjs。
+- 截至本輪未發現切片內其他可操作問題。主工作樹 main @ 1b935e2 另有相機與 Profile 修復未提交，與本切片共用 ViewerApp、PanelProfiles 與測試檔。先依序整合並在整合候選重驗，再使用共用 Release。此切片未發佈，未進行實機驗收、commit 或 push。
+
+### 整合與正式 Release 000000000017
+
+- 同日依使用者續作授權，將主工作樹 main @ 1b935e2 的相機有限值修正、舊快照修復及前景自動保存以三方差異整合至十場景候選。PanelProfiles 保留套用成功才提交及 AbortSignal 清理，其他檔案合併無衝突。修正合併測試重複匯入後，相關測試 28/28。
+- 整合候選 Chrome headless／SwiftShader，Needle 與 legacy 均通過十場景、晚期還原故障、OPFS 內容不變及成功重試，並確認重新載入後舊相機空值快照已修復並寫回。沒有進行真機或 LAN 驗收。
+- 18:59:54（台北），正式流程完整測試 328/328、TypeScript／Vite 建置成功。固定 Release 新增 18、更新 2、略過 63，公開 000000000016 → 000000000017 差異包。build 以單次程序環境重用原 checkout 的既有依賴。
+- dist、Release、localhost:4174 與 localhost:4175 的主入口 SHA-256 相符，值為 a2a5959ce0971a4825b0a39f1e2c877e35b1589fc438bbe7d215026e79012508。水景入口與主 JS 的 Release 雜湊亦與 dist 相符。4175 更新紀錄顯示 19:00:16 已切換至 000000000017。
+- 整合原始碼留在獨立分支 codex/1y-34-scene-profile-controls，未提交或推送，主工作樹既有修改保留。
