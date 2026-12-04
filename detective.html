@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#131d1b">
+    <title>失蹤的樣本盒</title>
+    <script type="module" src="/src/detective/main.ts"></script>
+  </head>
+  <body>
+    <main>
+      <header>
+        <a href="./index.html">返回 3D 檢視器</a>
+        <h1>失蹤的樣本盒</h1>
+        <p>調查兩個房間，找出樣本盒被移到哪裡。</p>
+      </header>
+      <section class="case">
+        <div id="viewport" aria-hidden="true"></div>
+        <div class="case-notes">
+          <h2 id="room" tabindex="-1">調查現場</h2>
+          <div id="actions" role="group" aria-label="房間操作"></div>
+          <h3>已取得的線索</h3>
+          <ul id="clues"></ul>
+          <p id="status" role="status"></p>
+          <p id="storage" role="status"></p>
+          <p id="graphics" role="status"></p>
+        </div>
+      </section>
+    </main>
+  </body>
+</html>

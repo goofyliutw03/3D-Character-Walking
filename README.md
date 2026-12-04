@@ -75,6 +75,10 @@ Camera 同時提供 **First person**（角色眼位，垂直 FOV 70°）與 **Th
 
 以下 Stage 1.2 段落是早期完成紀錄。目前工作樹支援城市、洞穴、自然地表、飛行、莊園及 Tidal Pool。名詞、原理與現況見 [3D 基礎知識與專案架構指南](docs/3d-knowledge-architecture.md)，實機狀態見[剩餘驗收盤點](docs/remaining-acceptance.md)。
 
+[系統架構與管理器圖庫](docs/system-architecture-diagrams.md) 收錄 Mermaid 圖、管理器責任、生命週期及測試入口。
+
+固定鏡位偵探原型可從 dev 或 Release 的 `/detective.html` 開啟。調查檔案室與工作室，找出失蹤的樣本盒。案件會在目前瀏覽器儲存進度。[原型規格](.kiro/specs/fixed-camera-detective/requirements.md)
+
 Stage 1.2 當時完成城市街景基礎：道路、人行道、建築、樹木、路燈、長椅、Orbit 鏡頭、Overview／Street level／From above 預設、日光／黃昏與陰影切換，並顯示 WebGL2 與 FPS；人物、GLB 與動畫為當時的後續工作。資產位於 `public/assets/`，Blender 原始檔位於 `blender/`。
 
 - [初版設計計畫](docs/initial-design-plan.md)
@@ -139,3 +143,7 @@ Character → Automatic tour 可編輯 waypoint，每行 `X, Z`（公尺），�
 PC第三人稱／魚眼自動奔跑會嘗試Pointer Lock；Y停止並解鎖，Esc／失焦／隱藏分頁解鎖並暫停，需明確恢復。拒絕時點畫布重試，未鎖定沿用有界控制。四項水平／垂直靈敏度0.1–5×即時生效；第一人稱指既有滾輪進入的觀看模式，魚眼共用第三人稱。手機保留觸控操作。原生鎖定仍待真人瀏覽器操作確認，headless拒絕與合成成功路徑分開記錄。
 
 [規格與驗證](.kiro/specs/panel-settings-profiles/validation.md)。未改變M6、跨GPU／效能或手機人工驗收狀態。
+
+橫向卷軸原型可從 dev 或 Release 的 `/side-scroller.html` 開啟。使用方向鍵或畫面按鈕移動與跳躍，穿越溫室維修平台並抵達出口。[原型規格](.kiro/specs/greenhouse-side-scroller/requirements.md)
+
+第一人稱能量靶場可從 dev 或 Release 的 `/energy-range.html` 開啟。移動及轉動視角以啟用三個感應靶，以最少脈衝數挑戰最佳成績。[原型規格](.kiro/specs/energy-range/requirements.md)

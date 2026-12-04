@@ -13,6 +13,6 @@ export default defineConfig({
   cacheDir: debugDirectory && join(debugDirectory, 'cache'),
   build: {
     outDir: debugDirectory && join(debugDirectory, 'dist'),
-    rolldownOptions: { input: ['index.html', 'water.html'] },
+    rolldownOptions: { input: ['index.html', 'water.html', 'detective.html', 'side-scroller.html', 'energy-range.html'] },
   },
 });

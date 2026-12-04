@@ -1,0 +1,14 @@
+{
+  "feature_name": "fixed-camera-detective",
+  "created_at": "2026-12-03",
+  "updated_at": "2026-12-03",
+  "language": "zh-TW",
+  "phase": "implementation-complete",
+  "approvals": {
+    "requirements": { "generated": true, "approved": true },
+    "design": { "generated": true, "approved": true },
+    "tasks": { "generated": true, "approved": true }
+  },
+  "ready_for_implementation": true,
+  "approval_note": "依 1Y-53 已確認範圍，依序完成需求、設計及任務的範圍與一致性審閱。"
+}

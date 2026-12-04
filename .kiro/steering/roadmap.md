@@ -1,5 +1,7 @@
 # cc-sdd 規劃對應與待辦
 
+2026-12-04：使用者授權本次分支收斂與交接。全部分支提交盤點已納入 main，待提交內容為三個既有獨立原型與文件；原型規格為 fixed-camera-detective、greenhouse-side-scroller、energy-range（任務追加見 mission.md）。詳 [交接清單](../../docs/handoff-2026-12-04.md)。十個 Viewer 環境與五個 HTML 入口分開，既有六里程碑與實機／讀屏缺口維持；共用檔必須依序進行，不可平行。
+
 2026-11-27 main 收斂：依明確授權整合所有分支及本機未提交工作。bounded-swim 標準 spec 保留 Tidal Pool，原有限水池規格保存為同目錄 pool-*，功能由 pool／PoolSwimController 保留；兩組 task 編號不混用。完整來源、決策及剩餘驗收見 [交接清單](../../docs/handoff-2026-11-27.md)。既有六里程碑與外部待驗不因 merge 關閉，共用檔必須依序進行，不可平行。
 
 ## 目前有效摘要與判讀規則

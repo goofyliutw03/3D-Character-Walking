@@ -1,0 +1,44 @@
+:root {
+  color-scheme: dark;
+  font-family: system-ui, sans-serif;
+  color: #ecf3ec;
+  background: #182621;
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; }
+main { width: min(100%, 1120px); margin: auto; padding: clamp(12px, 2.8vw, 28px); }
+header { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+h1 { font-size: clamp(1.2rem, 4vw, 2rem); margin: 0; }
+p { margin: 0.4rem 0 0.8rem; }
+header p, .hint { color: #b9cbbf; }
+#viewport {
+  width: 100%;
+  height: clamp(200px, 60dvh, 560px);
+  border: 1px solid #597569;
+  background: #304d40;
+}
+canvas { display: block; width: 100%; height: 100%; }
+.controls { display: grid; grid-template-columns: 62px 62px minmax(70px, 1fr); gap: 8px; width: min(100%, 360px); }
+button {
+  min-height: 44px;
+  padding: 0 10px;
+  font: inherit;
+  font-weight: 650;
+  color: inherit;
+  border: 1px solid #6d8f7c;
+  border-radius: 6px;
+  background: #304d40;
+  cursor: pointer;
+}
+button:focus-visible { outline: 2px solid #f4d48c; outline-offset: 2px; }
+button:active { background: #4c6b58; }
+.controls button { min-height: 48px; touch-action: none; user-select: none; }
+.controls button:last-child { background: #dfba71; color: #1e2d24; }
+.hint { margin-bottom: 0; font-size: 0.88rem; }
+
+@media (orientation: landscape) and (max-height: 520px) {
+  main { padding-block: 8px; }
+  #viewport { height: max(144px, calc(100dvh - 192px)); }
+  .hint { display: none; }
+}

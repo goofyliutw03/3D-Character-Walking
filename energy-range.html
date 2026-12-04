@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>稜鏡感應室</title>
+</head>
+<body>
+  <main>
+    <header>
+      <div><h1>稜鏡感應室</h1><p id="objective">啟用三個感應靶。到隔板側邊找出第三個靶。</p></div>
+      <div class="actions">
+        <button id="mission" type="button" aria-pressed="false">赤鐵回收站</button>
+        <button id="lock" type="button">鎖定滑鼠</button>
+        <button id="restart" type="button">重試</button>
+      </div>
+    </header>
+    <div id="viewport" tabindex="0" aria-label="靶場視角" aria-describedby="instructions">
+      <span id="reticle" aria-hidden="true"></span>
+      <div id="elite-status" role="status"></div>
+      <div id="pulse-charge" hidden>
+        <span id="charge-label"></span>
+        <progress id="charge-meter" aria-labelledby="charge-label" max="1" value="1"></progress>
+      </div>
+    </div>
+    <div class="control-panel">
+      <div class="readout">
+        <p id="status" role="status">感應 0／3</p>
+        <p id="best">最佳 —</p>
+      </div>
+      <div class="controls" role="group" aria-label="靶場控制">
+        <button type="button" data-move="KeyW" aria-label="向前">↑</button>
+        <button type="button" data-move="KeyA" aria-label="向左">←</button>
+        <button type="button" data-move="KeyS" aria-label="向後">↓</button>
+        <button type="button" data-move="KeyD" aria-label="向右">→</button>
+        <button id="pulse" type="button">發出脈衝</button>
+        <button id="relay" type="button" hidden>啟動終端（E）</button>
+      </div>
+      <div id="modules" hidden role="group" aria-label="脈衝模組">
+        <button type="button" data-module="rapid" aria-pressed="false"></button>
+        <button type="button" data-module="heavy" aria-pressed="false"></button>
+      </div>
+    </div>
+    <p id="instructions">WASD 移動，方向鍵或拖曳轉視角，空白鍵發出脈衝。鎖定滑鼠時可按左鍵，按 Esc 解除。</p>
+    <p id="input-status" role="status"></p>
+  </main>
+  <script type="module" src="/src/energy-range/main.ts"></script>
+</body>
+</html>

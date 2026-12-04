@@ -1,0 +1,139 @@
+:root {
+  color-scheme: dark;
+  font-family: system-ui, sans-serif;
+  color: #e5f8f8;
+  background: #091318;
+}
+
+body { margin: 0; }
+main { width: min(70rem, 94%); margin: 1.5rem auto; }
+header, .readout { display: flex; justify-content: space-between; align-items: center; gap: 1rem; flex-wrap: wrap; }
+h1 { margin: 0; font-size: clamp(1.6rem, 4vw, 2.6rem); }
+p { margin: .5rem 0; }
+.actions, .controls { display: flex; gap: .45rem; flex-wrap: wrap; }
+.controls { margin-block: .6rem; }
+#pulse { min-inline-size: 5.625em; }
+button {
+  font: inherit;
+  min-height: 44px;
+  min-width: 44px;
+  border: 1px solid #4c797f;
+  background: #18353e;
+  color: inherit;
+  border-radius: .45rem;
+  padding: .35rem .75rem;
+  touch-action: none;
+}
+button:active { background: #30606c; }
+:focus-visible { outline: 2px solid #ffce79; outline-offset: 3px; }
+#viewport {
+  margin-top: 1rem;
+  position: relative;
+  height: clamp(14rem, 57svh, 42rem);
+  background: #12222e;
+  border: 1px solid #426671;
+  overflow: hidden;
+  touch-action: none;
+}
+canvas { display: block; width: 100%; height: 100%; }
+#viewport[data-damage]::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  box-shadow: inset 0 0 2rem #f45338;
+  pointer-events: none;
+}
+#reticle {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: .65rem;
+  height: .65rem;
+  border-radius: 50%;
+  border: 2px solid #fff;
+  box-shadow: 0 0 0 1px #10181c;
+  pointer-events: none;
+}
+#reticle[data-target] { border-color: #72ffdc; border-radius: 1px; }
+#reticle[data-guarded] { border-color: #ffc34d; }
+#elite-status:not(:empty) {
+  position: absolute;
+  inset: .55rem auto auto 50%;
+  transform: translateX(-50%);
+  inline-size: max-content;
+  max-inline-size: calc(100% - 2rem);
+  padding: .35rem .5rem;
+  border-radius: .3rem;
+  background: #10181c;
+  text-align: center;
+  font-size: .9rem;
+  pointer-events: none;
+}
+#reticle[data-pulse] { background: #a2fff3; }
+#reticle[data-pulse][data-hit] {
+  background: #fff1a3;
+  border-color: #281c33;
+  border-radius: 1px;
+  box-shadow: 0 0 0 3px #ff9d4e;
+  transform: translate(-50%, -50%) rotate(45deg);
+}
+#pulse-charge:not([hidden]) {
+  position: absolute;
+  inset: auto auto .55rem .55rem;
+  display: grid;
+  gap: .2rem;
+  padding: .35rem .5rem;
+  border-radius: .3rem;
+  background: #10181c;
+  font-size: .8rem;
+  pointer-events: none;
+}
+#charge-meter {
+  display: block;
+  inline-size: clamp(3.5rem, 16vw, 6rem);
+  block-size: .4rem;
+  accent-color: #c5f8ff;
+}
+#pulse-charge[data-profile="rapid"] #charge-meter { accent-color: #62ffe1; }
+#pulse-charge[data-profile="heavy"] #charge-meter { accent-color: #ffb45e; }
+#instructions, #input-status { color: #b8d0d4; }
+
+body[data-salvage] { background: #211829; color: #fff1dc; }
+[data-salvage] #viewport { border: 3px solid #f0a257; }
+[data-salvage] button[aria-pressed="true"] { background: #f0a257; color: #211829; font-weight: 800; }
+[data-salvage] .readout { color: #ffd598; font-weight: 750; }
+
+@media (orientation: landscape) and (max-height: 500px) {
+  main {
+    box-sizing: border-box;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(13rem, 31%);
+    gap: .5rem .75rem;
+    margin-block: 0;
+    padding: max(.5rem, env(safe-area-inset-top)) env(safe-area-inset-right)
+      max(.5rem, env(safe-area-inset-bottom)) env(safe-area-inset-left);
+  }
+  header, #instructions, #input-status { grid-column: 1 / -1; }
+  header {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: .5rem;
+  }
+  h1 { font-size: 1.45rem; }
+  main p { margin-block: 0; }
+  #viewport { height: 60svh; margin-top: 0; }
+  .control-panel { display: grid; align-content: start; gap: .5rem; }
+  .readout { gap: .25rem; }
+  .controls {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(44px, 1fr));
+    margin: 0;
+  }
+  #pulse, #relay { grid-column: 1 / -1; }
+  #modules:not([hidden]) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: .45rem;
+  }
+}
